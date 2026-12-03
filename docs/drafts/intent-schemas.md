@@ -43,7 +43,7 @@ The intent model, the decisions log, the inventory and today's code say "operati
 | **derived** | Not a bound. GoFin works it out and, where it matters, shows it in the terms. | Side and market from the two assets, the network from the account, venue-internal identifiers, deposit addresses, token accounts, each attempt's submission identity. |
 | **dropped** | Gone. | Accounting reservations, fields of the retired plan model, raw venue parameters, order shapes the intent model defers. |
 
-This draft does not set the values GoFin derives when an additional bound is absent (a slippage, a maximum fee, a time in force). They are product defaults to agree (open question 1).
+Omitted additional protections follow the same rules under Touch ID and Yolo (agreed, OQ1): conservative derived defaults for slippage/output floors (50 bps on swaps/liquidity/bridges; 100 bps share buffer on `morpho.withdraw`), fees and rent (1.5×–2× simulated gas/priority fee, exact or 1.1× venue fee, exact required Solana rent), and execution defaults (`GTC` for limit, `IOC` for market where required, 5–10 min chain deadline, even DLMM bin spread); explicit `Terms.disclosures` where a venue cannot cap fees or proceeds; and unenforced lending risk bounds with `ProjectedHealthFactor` disclosed when omitted.
 
 Each family names the bounds type its intents share. An intent whose row adds a bound of its own has a bounds type that adds it. A row that lists fewer bounds than its family's set has a bounds type of its own. A bound that the action itself fixes to one value is not a bound: `jupiter.perps.increase_market` is always a `market` order that increases a position, so it takes neither `order_type` nor `position_effect`.
 
@@ -97,7 +97,8 @@ The family lists below name only what is particular to the family.
 - **Outcome:** `ExecutionOutcome<R>` from the [intents library](../architecture/04-intents.md#the-execution-outcome): the phase, the next action, the terms, the result `R`, and one entry per operation. Each family names its `R`. Under `preview` the result holds what is expected; afterwards, what was observed. A field marked `?` may be unknown and is then written as `unknown`, never left out. Every observed field is marked so; only what the caller gave is always present. After an uncertain submission nothing observed is known, and a zero or `not_left` would be a claim.
 - **Operations:** a fixed list, carried out in order under the one authorization. An operation whose evaluation finds nothing to do is not needed.
 - **Checks:** two different things. The facts listed under "Checked before authorization" are assessed up to authorization and not again after it. Before every send, the broker checks that the payload is within the authorized terms, counting what earlier operations and attempts of the intent already used (fees paid, amounts executed).
-- **Movements:** a withdrawal, deposit, transfer or bridge is executed only when the funds are credited at the destination, and failed when they come back. Its result has `progress?`: `not_left`, `left_source`, `credited` or `returned` (proposal). Where GoFin cannot observe the destination (proposal): a transfer inside one venue (between its own accounts, subaccounts or portfolios, or to another account of the same organisation) is executed when the venue reports it final, because the venue is the authority for its own ledger. A withdrawal to a network GoFin cannot read is refused in preparation (replaces today's `verificationRequirement`; open question 3).
+- **Movements:** a withdrawal, deposit, transfer or bridge is executed when the funds are credited at the destination, and failed when they come back. Its result has `progress?`: `not_left`, `left_source`, `credited` or `returned` (proposal). Where GoFin cannot observe the destination (agreed, OQ3): a transfer inside one venue (between its own accounts, subaccounts or portfolios, or to another account of the same organisation) is executed when the venue reports it final, because the venue is the authority for its own ledger; a withdrawal to a network GoFin cannot read is allowed, executes when the source venue reports completion with a reference, leaves `destination_reference` as `unknown`, and discloses `DestinationNotObservable` in `Terms` before authorization.
+- **Authorization TTL (agreed, OQ3):** 15 minutes for ordinary execution intents; 24 hours for medium-latency multi-operation intents (`papertrade.withdraw`, CCTP `bridge.execute`); 14 days for canonical L2-to-L1 bridge withdrawals.
 - **Resting orders:** an order that rests is in progress until it fills, expires or is cancelled.
 
 ### 1.8 Shared operations
@@ -208,7 +209,7 @@ One asset for another on one network, at the current price. Bounds type `SwapBou
 
 A spot order on an exchange or an on-chain order book: give up to `input_amount` of one asset for another. Bounds type `OrderBounds`.
 
-- The **order set** is `input_account`, `order_type`, `input_asset`, `input_amount`, `output_asset`, `output_account` (= `input_account`), and `output_amount` when `order_type` is `limit`.
+- The **order set** is `input_account`, `order_type`, `input_asset`, `input_amount`, `output_asset`, `output_account` (= `input_account`), where `order_type` is a tagged enum (`Market` vs `Limit { output_amount }`, agreed, OQ28).
 - The **fixed set** is the order set without `order_type`, for an action that fixes the order type (1.4). A row whose action is always `limit` adds `output_amount`.
 - With `limit`, `output_amount` ÷ `input_amount` is the worst acceptable rate before trading fees. GoFin converts the rate to the venue's own price convention for the side of the order, and rounds so that the bound still holds.
 - Sizing (proposal): where a venue sizes an order in the asset received (a market buy on a base-sized venue, a market long, a reduction of a short, Jupiter Perps in USD), GoFin converts `input_amount` at the current price during preparation, and the terms show the size it will send (open question 2).
@@ -221,6 +222,7 @@ A spot order on an exchange or an on-chain order book: give up to `input_amount`
 | `coinbaseexchange.create-order` | unchanged | order set | `time_in_force`, `post_only`, `min_output_amount` | `coinbaseexchange.create-order` | `limit` only today. |
 | `coinbaseinternational.create-order` | unchanged | order set | `time_in_force`, `post_only`, `min_output_amount` | `coinbaseinternational.create-order` | `limit` only today. |
 | `kraken.add-order` | unchanged | order set | `time_in_force`, `expires_at`, `post_only`, `deadline`, `min_output_amount` | `kraken.add-order` | `market`, `limit`. |
+| `hyperliquid.orders.place` (spot) | `hyperliquid.spot.order` | order set | `time_in_force`, `post_only`, `max_notional`, `min_price`, `max_price` | `hyperliquid.spot.order` | Split from `hyperliquid.orders.place` (agreed, OQ28). `/spot` account; `market`, `limit`; no `position_effect`. |
 | `jupiter.limit.create` | unchanged | fixed set, `output_amount` | `expires_at` | `jupiter.limit.create` | Always `limit`. The input moves to escrow and keepers fill it. |
 
 `min_output_amount` is the least received after fees (today's `minimumReceive` and `minReceiveAmount`). On a `limit` order it stands beside the rate, which is before fees. The two Coinbase rows marked "`limit` only today" keep `order_type` as a bound: their action does not fix the type.
@@ -243,20 +245,20 @@ An order on a perpetual market, or a change of the margin behind a position. Two
 - `PerpOrderBounds`. The **order set** is the one of 2.5 plus `position_effect` (`increase` or `reduce`). The **fixed set** is the one of 2.5, with neither `order_type` nor `position_effect`, for an action that fixes both. A long gives quote and gets perp size; a short gives perp size and gets quote; a reduction mirrors that. `input_amount` bounds the notional; the sizing rule of 2.5 applies. `margin` (an asset and the most that may leave the wallet) is required where the venue takes margin per position from a wallet.
 - `MarginBounds`. The **margin set** is `input_account`, `position`, `input_asset`, `input_amount`.
 
-| Intent (today's name) | Required bounds | Additional bounds | Operations, in order | Notes |
-| --- | --- | --- | --- | --- |
-| `binance.futures.order-place` | order set | `time_in_force`, `max_input_amount`, `leverage`, `margin_mode` | `binance.futures.order-place` | `limit` only today, `ioc` or `fok`. USD-M wallet. `all` allowed. `leverage` and `margin_mode` are expected values: the order is refused when the account's differ, and neither is changed. |
-| `hyperliquid.orders.place` | order set | `time_in_force`, `post_only`, `max_notional`, `min_price`, `max_price` | `hyperliquid.orders.place` | `market`, `limit`. A `/spot` account places a spot order and takes no `position_effect`. `max_notional` is in USDC and the price band in the market's price: neither follows from the order's amounts. |
-| `krakenfutures.send-order` | order set | `time_in_force`, `post_only`, `deadline` | `krakenfutures.send-order` | `market`, `limit`. |
-| `jupiter.perps.increase_market` | fixed set, `margin` | `max_slippage_bps` | `jupiter.perps.increase_market` | Always `market`, `increase`. A keeper executes the request later. |
-| `jupiter.perps.limit.create` | fixed set, `output_amount`, `margin`, `trigger_direction` | — | `jupiter.perps.limit.create` | Always `limit`, `increase`. The rate is the trigger price. `trigger_direction` is `above` or `below`, required as today; its name is a proposal. |
-| `jupiter.perps.decrease_market` | fixed set, `position` | `min_output_amount`, `max_slippage_bps` | `jupiter.perps.decrease_market` | Always `market`, `reduce`. `input_asset` is the perp market on either side; `output_asset` is the token paid out. `position` is required, as today: it says which position, and so which side, is reduced. |
-| `papertrade.open` | `input_account`, `input_asset`, `output_asset`, `output_account` (= `input_account`), `margin`, `leverage` | — | `papertrade.open` | Always `market`, `increase`. No `input_amount`: the notional is `margin` × `leverage`, shown in the terms. `leverage` is a whole number the venue accepts. |
-| `papertrade.close` | `input_account`, `positions` | — | `papertrade.close` | Always `market`, `reduce`. Closes whole positions, one or more (proposal). |
-| `jupiter.perps.collateral.add` | margin set | `max_slippage_bps` | `jupiter.perps.collateral.add` | Notional unchanged. From intent model 9.1, not yet agreed. |
-| `jupiter.perps.collateral.remove` | margin set, `output_asset`, `output_account` (= `input_account`) | `min_output_amount`, `max_slippage_bps` | `jupiter.perps.collateral.remove` | `input_asset` is USD, the venue's unit. From 9.1. |
-| `hyperliquid.account.add_margin` | margin set | — | `hyperliquid.account.add_margin` | Isolated positions. `position` is `hyperliquid-perp:<market>`. From 9.1. |
-| `hyperliquid.account.reduce_margin` | margin set, `output_account` (= `input_account`) | — | `hyperliquid.account.reduce_margin` | As above. From 9.1. |
+| Intent (today's name) | Proposed action | Required bounds | Additional bounds | Operations, in order | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `binance.futures.order-place` | unchanged | order set | `time_in_force`, `max_input_amount`, `leverage`, `margin_mode` | `binance.futures.order-place` | `limit` only today, `ioc` or `fok`. USD-M wallet. `all` allowed. `leverage` and `margin_mode` are expected values: the order is refused when the account's differ, and neither is changed. |
+| `hyperliquid.orders.place` (perp) | `hyperliquid.perp.order` | order set | `time_in_force`, `post_only`, `max_notional`, `min_price`, `max_price` | `hyperliquid.perp.order` | Split from `hyperliquid.orders.place` (agreed, OQ28). `/perp` account; `market`, `limit`. `max_notional` is in USDC and the price band in the market's price: neither follows from the order's amounts. |
+| `krakenfutures.send-order` | unchanged | order set | `time_in_force`, `post_only`, `deadline` | `krakenfutures.send-order` | `market`, `limit`. |
+| `jupiter.perps.increase_market` | unchanged | fixed set, `margin` | `max_slippage_bps` | `jupiter.perps.increase_market` | Always `market`, `increase`. A keeper executes the request later. |
+| `jupiter.perps.limit.create` | unchanged | fixed set, `output_amount`, `margin`, `trigger_direction` | — | `jupiter.perps.limit.create` | Always `limit`, `increase`. The rate is the trigger price. `trigger_direction` is `above` or `below`, required as today; its name is a proposal. |
+| `jupiter.perps.decrease_market` | unchanged | fixed set, `position` | `min_output_amount`, `max_slippage_bps` | `jupiter.perps.decrease_market` | Always `market`, `reduce`. `input_asset` is the perp market on either side; `output_asset` is the token paid out. `position` is required, as today: it says which position, and so which side, is reduced. |
+| `papertrade.open` | unchanged | `input_account`, `input_asset`, `output_asset`, `output_account` (= `input_account`), `margin`, `leverage` | — | `papertrade.open` | Always `market`, `increase`. No `input_amount`: the notional is `margin` × `leverage`, shown in the terms. `leverage` is a whole number the venue accepts. |
+| `papertrade.close` | unchanged | `input_account`, `positions` | — | `papertrade.close` | Always `market`, `reduce`. Closes whole positions, one or more (proposal). |
+| `jupiter.perps.collateral.add` | unchanged | margin set | `max_slippage_bps` | `jupiter.perps.collateral.add` | Notional unchanged. From intent model 9.1, not yet agreed. |
+| `jupiter.perps.collateral.remove` | unchanged | margin set, `output_asset`, `output_account` (= `input_account`) | `min_output_amount`, `max_slippage_bps` | `jupiter.perps.collateral.remove` | `input_asset` is USD, the venue's unit. From 9.1. |
+| `hyperliquid.account.add_margin` | unchanged | margin set | — | `hyperliquid.account.add_margin` | Isolated positions. `position` is `hyperliquid-perp:<market>`. From 9.1. |
+| `hyperliquid.account.reduce_margin` | unchanged | margin set, `output_account` (= `input_account`) | — | `hyperliquid.account.reduce_margin` | As above. From 9.1. |
 
 `binance.futures.order-place` accepts only `limit` today, as the two Coinbase rows of 2.5 do, and keeps `order_type` as a bound. Today an absent `leverage` on it means 1 and an absent `margin_type` isolated. On `hyperliquid.orders.place`, a `market` buy requires `max_price` today and a `market` sell `min_price`. `papertrade.open` has no `input_amount`, so the sizing rule converts nothing there.
 
@@ -327,14 +329,15 @@ The Morpho exits go through the reviewed spender (`VaultBundlesV1`), which takes
 
 Open, fund, reduce or close a liquidity position, or convert into and out of a pool token. `LiquidityBounds` for positions; the pool-token intents use `SwapBounds` from 2.4.
 
-| Intent (today's name) | Required bounds | Additional bounds | Operations, in order | Notes |
-| --- | --- | --- | --- | --- |
-| `meteora.position.open` | `input_account`, `position`, two input pairs; `bin_lower` and `bin_upper` for a DLMM pool only | `liquidity_distribution`, `max_slippage_bps` | `meteora.position.open` | `position` is `meteora:<pool>`. A DAMM v2 pool takes no bin range. |
-| `meteora.position.add` | `input_account`, `position`, two input pairs | `liquidity_distribution`, `max_slippage_bps` | `meteora.position.add` | `position` is `meteora:<position>`. The range is the position's and is checked. |
-| `meteora.position.remove` | `input_account`, `position`, `remove_share_bps`, `output_account` (= `input_account`) | `min_output_amount`, `max_slippage_bps` | `meteora.position.remove` | `min_output_amount` is one amount per token. |
-| `meteora.position.close` | `input_account`, `position`, `output_account` (= `input_account`) | `min_output_amount`, `max_slippage_bps` | `meteora.position.close` | Removes what is left and returns the rent. |
-| `jupiter.jlp.mint` | swap set, with `output_account` (= `input_account`) | `min_output_amount` | `jupiter.jlp.mint` | `output_asset` is JLP. |
-| `jupiter.jlp.burn` | swap set, with `output_account` (= `input_account`) | `min_output_amount` | `jupiter.jlp.burn` | `input_asset` is JLP. |
+| Intent (today's name) | Proposed action | Required bounds | Additional bounds | Operations, in order | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `meteora.position.open` (DLMM) | `meteora.dlmm.position.open` | `input_account`, `position`, two input pairs, `bin_lower`, `bin_upper` | `liquidity_distribution`, `max_slippage_bps` | `meteora.dlmm.position.open` | Split from `meteora.position.open` (agreed, OQ28). `position` is `meteora:<pool>`. |
+| `meteora.position.open` (DAMM v2) | `meteora.damm.position.open` | `input_account`, `position`, two input pairs | `max_slippage_bps` | `meteora.damm.position.open` | Split from `meteora.position.open` (agreed, OQ28). `position` is `meteora:<pool>`. Takes no bin range or distribution. |
+| `meteora.position.add` | unchanged | `input_account`, `position`, two input pairs | `liquidity_distribution`, `max_slippage_bps` | `meteora.position.add` | `position` is `meteora:<position>`. The range is the position's and is checked. |
+| `meteora.position.remove` | unchanged | `input_account`, `position`, `remove_share_bps`, `output_account` (= `input_account`) | `min_output_amount`, `max_slippage_bps` | `meteora.position.remove` | `min_output_amount` is one amount per token. |
+| `meteora.position.close` | unchanged | `input_account`, `position`, `output_account` (= `input_account`) | `min_output_amount`, `max_slippage_bps` | `meteora.position.close` | Removes what is left and returns the rent. |
+| `jupiter.jlp.mint` | unchanged | swap set, with `output_account` (= `input_account`) | `min_output_amount` | `jupiter.jlp.mint` | `output_asset` is JLP. |
+| `jupiter.jlp.burn` | unchanged | swap set, with `output_account` (= `input_account`) | `min_output_amount` | `jupiter.jlp.burn` | `input_asset` is JLP. |
 
 `liquidity_distribution` says how the two amounts are spread over the bins of the range: a share of each token per bin. A DLMM pool requires it today. Proposal: without it GoFin spreads each amount evenly over the bins it can go to and shows the distribution in the terms. A DAMM v2 pool takes none.
 
@@ -484,7 +487,7 @@ Change how an account trades, arm a safety switch, or prepare an address. Each i
 | `binance.futures.leverage-set` | unchanged | `input_account`, `market`, `leverage` | — | `binance.futures.leverage-set` |  |
 | `binance.futures.margin-type-set` | unchanged | `input_account`, `market`, `margin_mode` | — | `binance.futures.margin-type-set` | `cross` or `isolated`. |
 | `hyperliquid.account.set_leverage` | unchanged | `input_account`, `market`, `leverage` | `margin_mode` | `hyperliquid.account.set_leverage` |  |
-| `krakenfutures.set-leverage-setting` | unchanged | `input_account`, `market`, `margin_mode`, and `max_leverage` when `margin_mode` is `isolated` | — | `krakenfutures.set-leverage-setting` | Human-only today. `cross` or `isolated`. Today an absent `maxLeverage` means cross. |
+| `krakenfutures.set-leverage-setting` | unchanged | `input_account`, `market`, `margin_mode` (tagged enum: `Cross` vs `Isolated { max_leverage }`, agreed, OQ28) | — | `krakenfutures.set-leverage-setting` | Human-only today. Today an absent `maxLeverage` means cross. |
 | `krakenfutures.set-pnl-currency-preference` | unchanged | `input_account`, `market`, `pnl_asset` | — | `krakenfutures.set-pnl-currency-preference` | Human-only today. |
 | `krakenfutures.set-self-trade-strategy` | unchanged | `input_account`, `strategy` | — | `krakenfutures.set-self-trade-strategy` | Human-only today. |
 | `krakenfutures.update-subaccount-trading-capability` | unchanged | `input_account`, `subaccount`, `enabled` | — | `krakenfutures.update-subaccount-trading-capability` | Human-only today. Its place here is a proposal. |
@@ -536,7 +539,7 @@ What the CLI commands of today become. A system intent has one implied command. 
 | `gofin operations reauthorize` | Merged into `continue` | The intent's | Broker | Action, identity | `continue` asks again when the authorization no longer covers what is left, for the same bounds. Lost: today the caller can give revised input for the unfinished part. Here changed bounds are a new intent, and what already executed stays with the old one (open question 3). |
 | `gofin operations dismiss` | The `dismiss` command | None | Broker | Action, identity | Needs sudo today. |
 | `gofin operations recovery ID` | Dropped | — | — | — | The outcome's next action says what to do. |
-| `gofin operations recover ID` | Undecided | — | — | — | Today it takes a venue reference from the caller, checks it against the original submission and never sends again. `observe` takes no such input (open question 4). |
+| `gofin operations recover ID` | Merged into `observe` (`--reference <ref>`) | None | Broker | Action, identity, optional `reference` | Agreed (OQ4): treated as an untrusted hint; the broker fetches and verifies it against the stored intent before recording an observation and never sends again. |
 | `gofin configure` | Dropped as a command | — | — | — | What it ran is in 2.16 and in the subaccount row below. |
 | `gofin yolo on` | System intent `yolo.on` | System authorization | Admin | — | |
 | `gofin yolo off` | System intent `yolo.off` | System authorization | Admin | — | |
@@ -548,17 +551,17 @@ What the CLI commands of today become. A system intent has one implied command. 
 | `gofin connections update` | System intent `connections.update` | System authorization | Admin | `name` | Replaces the secret only. The new secret must belong to the same account or address. Today it can also change a connection's public details; here that is removing the connection and adding it again (a loss; proposal). |
 | `gofin connections remove` | System intent `connections.remove` | System authorization | Admin | `name` | |
 | `gofin connections list` | System read `connections.list` | None | Broker | — | |
-| `gofin daemon start` | Dropped (proposal) | — | — | — | The operating system starts the broker when the CLI connects. |
-| `gofin daemon stop` | Dropped (proposal) | — | — | — | The installer stops and starts the service around its own work. Open question 21. |
+| `gofin daemon start` | Dropped | — | — | — | Agreed (OQ21): launchd starts the broker on connection. |
+| `gofin daemon stop` | Dropped | — | — | — | Agreed (OQ21): the installer stops and starts the service around `update`, `repair` and `uninstall`. |
 | `gofin daemon status` | Merged into system read `status` (proposal) | None | Broker | — | The CLI itself reports a broker it cannot reach. |
 | `gofin doctor` | System read `status` (proposal) | None | Broker | — | Version, readiness and provider availability. |
 | `gofin analytics enable` | System intent `analytics.enable` | None | CLI | — | |
 | `gofin analytics disable` | System intent `analytics.disable` | None | CLI | — | |
 | `gofin analytics status` | System read `analytics.status` | None | CLI | — | |
-| `gofin skill install` | Dropped as a command (proposal) | — | Installer | — | The installer writes the skill on install, update and repair. Open question 21. |
-| `gofin skill update` | Dropped as a command (proposal) | — | Installer | — | As above. |
-| `gofin skill remove` | Dropped as a command (proposal) | — | Installer | — | The installer removes it on uninstall. |
-| `gofin skill inspect` | System read `skill.inspect` (proposal) | None | CLI | `agent` | Read from user-level state. The CLI's components have no path for it yet (open question 21). |
+| `gofin skill install` | Dropped as a command | — | Installer | — | Agreed (OQ21): the installer writes the skill on install, update and repair. |
+| `gofin skill update` | Dropped as a command | — | Installer | — | As above. |
+| `gofin skill remove` | Dropped as a command | — | Installer | — | The installer removes it on uninstall. |
+| `gofin skill inspect` | System read `skill.inspect` | None | CLI | `agent` | Agreed (OQ21): read from `~/.gofin/installed-files.json` by the CLI's Settings manager via `lib_user_state`. |
 | `gofin capabilities` | Discovery intent `capabilities` | None | CLI | — | The list of intents. |
 | `gofin explain [NAME]` | Discovery intent `explain` | None | CLI | `name` | One intent's description, with its schemas. |
 | `gofin schema [NAME]` | Merged into `explain` (proposal) | None | CLI | `name` | A description already carries the schemas. |
@@ -970,10 +973,10 @@ Where this document departs from sections 2, 4, 5, 8 and 9 of the [intent model]
 
 The numbers are the ones the sections above refer to, not an order of importance. Decide first: 1 to 5, then 11, 13, 21 and 28, because the rest depend on them or are small.
 
-1. Which protections may be absent, and what does GoFin derive for each (a slippage, a minimum output, a maximum fee, a time in force, a lending risk bound)? When must preparation refuse instead? Is deriving acceptable under Yolo, where nobody reads the terms?
+1. **Resolved (2026-12-03):** Same rules under Touch ID and Yolo: conservative derived defaults for slippage/output floors (50 bps; 100 bps for `morpho.withdraw`), fees/rent (1.5×–2× network, 1.0×/1.1× venue, exact rent) and execution defaults (`GTC`/`IOC`, 5–10 min deadline, even DLMM spread); venue-uncapped fees/proceeds disclosed in `Terms.disclosures`; lending risk bounds unenforced when omitted with `ProjectedHealthFactor` disclosed.
 2. How is an order sized when the venue's unit is not the asset given (a market buy on a base-sized venue, a market long, a reduction of a short, Jupiter Perps in USD)? Here GoFin converts `input_amount` at the current price in preparation and shows the size in the terms.
-3. How long does an authorization last for an intent that waits hours or days (a Base canonical withdrawal, a CCTP mint, the Papertrade onward operation)? And what counts as credited when a destination cannot be read: should a withdrawal to a network GoFin cannot read be possible, with the venue's status as the only evidence? And when a later operation needs different bounds than were authorized, is a new intent enough, now that `continue` takes no revised input as `gofin operations reauthorize` does today?
-4. How does a caller hand GoFin a venue reference for a submission whose outcome is uncertain? `gofin operations recover` takes one today; `observe` takes no such input, and the command has no place here yet.
+3. **Resolved (2026-12-03):** Per-intent-class authorization TTL (15m ordinary; 24h `papertrade.withdraw` and CCTP `bridge.execute`; 14d canonical L2→L1 bridge withdrawals). Withdrawals to networks GoFin cannot read are allowed and complete on source-venue finality with `destination_reference: unknown` and `DestinationNotObservable` disclosed. `reauthorize` stays dropped; `continue` takes no revised bounds.
+4. **Resolved (2026-12-03):** Optional `--reference <ref>` hint on `observe`; treated as untrusted and verified externally before recording an observation.
 5. Which bridge routes can GoFin prepare end to end before the first send? A later operation is built from an earlier one's result (a proof, an attestation), so only its prerequisites can be checked beforehand.
 6. Should a cancel take a list of orders, so that several cancels need one authorization? (One order per order intent is not open: it follows from an intent's fixed list of operations.)
 7. Should a cancel reach orders GoFin did not place on every venue? Here it newly does on Binance, and still does not on the three Coinbase products and on Jupiter Perps limit requests.
@@ -990,31 +993,31 @@ The numbers are the ones the sections above refer to, not an order of importance
 18. `aave.mcp.tools` publishes reads at run time and the catalog is compiled: drop it, or give the Aave MCP reads fixed definitions?
 19. Value spelling: how are asset and amount pairs and lists written? (An on-chain asset is its exact address, as the intent model has it; a symbol does not stand for one.)
 20. Is `network` acceptable as a bound where the account does not determine it (`kraken.create-deposit-address`, `binance.deposit-address`, reads without an account)?
-21. Starting and stopping the service, and installing the companion skill for one agent, are capabilities in the inputs with no container in levels 2 and 3: installer, CLI, or dropped?
+21. **Resolved (2026-12-03):** `daemon start`/`stop` and standalone `skill install`/`update`/`remove` are dropped; `skill.inspect` is served locally by the CLI's Settings manager via `lib_user_state`.
 22. Can GoFin choose a Ramses pool and a Meteora pool itself, or do `tick_spacing` and `pool` stay required?
 23. Kraken marks two requests deprecated: `kraken.wallet-transfer` is kept and `kraken.cancel-withdrawal` dropped. Right for both?
 24. Bridges: is losing a Solana source acceptable?
 25. Coinbase's Travel Rule data on a withdrawal: a bound, details stored with the destination, or left out?
 26. Should `intents.list` also list finished intents, as `gofin operations` does today?
 27. Should every EVM intent that approves a token also carry `erc20.reset_allowance`, as the bridge does today, so that a token that refuses to change a non-zero allowance needs no separate `wallet.approve` first?
-28. Some bounds are required only for some values of another: `position_effect` on a perp account but not on a `/spot` one (`hyperliquid.orders.place`), `output_amount` for a `limit` order only, the bin range for a Meteora DLMM pool only, `max_leverage` when `margin_mode` is `isolated` (`krakenfutures.set-leverage-setting`). A bounds type has plain required fields and its schema is generated from it. Split such intents (a spot and a perp order intent, a DLMM and a DAMM open), or let a bound be required by condition?
+28. **Resolved (2026-12-03):** Tagged enums inside `Bounds` where the discriminator is a bound (`order_type`: `Market` vs `Limit { output_amount }`; `margin_mode`: `Cross` vs `Isolated { max_leverage }`). Separate actions where the discriminator is hidden in an account or pool type (`hyperliquid.spot.order` / `hyperliquid.perp.order`; `meteora.dlmm.position.open` / `meteora.damm.position.open`).
 
 ## 7. Coverage
 
 Every entry of today's catalog (566) and every CLI command (38 public, 12 hidden) has one place above.
 
-| Today | Count | Kept under today's name | Renamed or merged | Not carried over | Deferred or undecided |
+| Today | Count | Kept under today's name | Renamed, merged or split | Not carried over | Deferred or undecided |
 | --- | --- | --- | --- | --- | --- |
-| Writes that need approval | 128 | 100 | 16, into 8 actions | 7 | 5 deferred |
+| Writes that need approval | 128 | 98 | 18, into 12 actions | 7 | 5 deferred |
 | Human-only venue configuration | 40 | 12 execution intents | 2 renamed execution intents; 2 into 1 system intent | 21 | 3 to be audited |
 | Reads | 398 | 196 | 11 lose a version suffix; 3 raw Coinbase reads become typed reads | 188 | — |
-| **Catalog** | **566** | **308** | **34** | **216** | **8** |
-| CLI commands, public | 38 | 6 become commands; 18 become intents | 3 merged | 10 | 1 undecided |
+| **Catalog** | **566** | **306** | **36** | **216** | **8** |
+| CLI commands, public | 38 | 6 become commands; 18 become intents | 4 merged | 10 | 0 |
 | CLI commands, hidden | 12 | — | — | 12 | — |
 
-Each row adds up: 100 + 16 + 7 + 5 = 128; 12 + 4 + 21 + 3 = 40; 196 + 14 + 188 = 398; 308 + 34 + 216 + 8 = 566; 24 + 3 + 10 + 1 = 38.
+Each row adds up: 98 + 18 + 7 + 5 = 128; 12 + 4 + 21 + 3 = 40; 196 + 14 + 188 = 398; 306 + 36 + 216 + 8 = 566; 24 + 4 + 10 = 38.
 
-The 16 merged writes and their 8 actions:
+The 16 merged writes (8 actions) and 2 split writes (4 actions):
 
 | Proposed action | Today's entries |
 | --- | --- |
@@ -1026,8 +1029,10 @@ The 16 merged writes and their 8 actions:
 | `kraken.cancel` | `kraken.cancel-order`, `kraken.cancel-order-batch` |
 | `kraken.edit` | `kraken.amend-order`, `kraken.edit-order` |
 | `kraken.create-deposit-address` | `kraken.claim-funding-deposit-address-v1`, `kraken.create-deposit-address-legacy` |
+| `hyperliquid.spot.order`, `hyperliquid.perp.order` | `hyperliquid.orders.place` (split) |
+| `meteora.dlmm.position.open`, `meteora.damm.position.open` | `meteora.position.open` (split) |
 
-The two invalidate-nonce entries are among the 100 kept.
+The two invalidate-nonce entries are among the 98 kept.
 
 What "not carried over" holds:
 
@@ -1049,16 +1054,16 @@ What "not carried over" holds:
 
 The groups add up to 7 writes, 21 human-only entries and 188 reads.
 
-The five deferred writes are `hyperliquid.orders.twap`, `hyperliquid.orders.twap_cancel`, `jupiter.perps.tpsl.create`, `jupiter.perps.tpsl.cancel` and `jupiter.perps.tpsl.update`. The undecided CLI command is `gofin operations recover`. The three raw Coinbase reads that become typed reads are the two order lists and the CFM margin setting (section 4).
+The five deferred writes are `hyperliquid.orders.twap`, `hyperliquid.orders.twap_cancel`, `jupiter.perps.tpsl.create`, `jupiter.perps.tpsl.cancel` and `jupiter.perps.tpsl.update`. The three raw Coinbase reads that become typed reads are the two order lists and the CFM margin setting (section 4).
 
 What the catalog would hold:
 
 | Kind | Count | From |
 | --- | --- | --- |
-| Execution intents | 122 | 108 from today's writes (100 kept, 8 merged actions), 14 from human-only configuration |
+| Execution intents | 124 | 110 from today's writes (98 kept, 8 merged actions, 4 split actions), 14 from human-only configuration |
 | Information intents | 211 | 210 reads and `intents.list` |
 | Discovery intents | 2 | `capabilities`, `explain` |
 | System intents | 13 | 11 from section 3, plus removing a subaccount and `uninstall`, which the architecture adds |
 | System reads | 5 | `yolo.status`, `connections.list`, `status`, `analytics.status`, `skill.inspect` |
 
-Execution intents per family: withdrawals 6, deposits 5, transfers 9, swaps 6, exchange orders 7, perpetuals 12, lending 9, vaults and yield 11, liquidity 6, claims 3, token approvals 2, wrap and unwrap 2, bridges 1, cancels 13, edits 6, account settings and safety switches 24. They add up to 122.
+Execution intents per family: withdrawals 6, deposits 5, transfers 9, swaps 6, exchange orders 8, perpetuals 12, lending 9, vaults and yield 11, liquidity 7, claims 3, token approvals 2, wrap and unwrap 2, bridges 1, cancels 13, edits 6, account settings and safety switches 24. They add up to 124.

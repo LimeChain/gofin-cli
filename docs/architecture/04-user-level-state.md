@@ -30,7 +30,7 @@ Each file is one plain type with public fields. Loading it populates the fields;
 | `UserStateFile` (trait) | Implemented by each type kept in a file: the type itself knows its file name and format, how it is loaded and how it is saved. | `load(directory)`, `save(&self, directory)` |
 | `AnalyticsSettings` | Whether reporting is allowed, whether the human has seen the analytics notice, and the anonymous installation ID, which is random, created once and never tied to accounts or funds. With no file: on, notice not yet shown, a new ID. | Enabled, notice shown, installation ID |
 | `UpdateNotice` | The result of the latest update check, which the CLI shows to its caller. With no file: never checked. | Installed version, latest verified newer release (or none), checked at |
-| `InstalledFiles` | Every skill and completion file GoFin placed outside `~/.gofin/`, so an update refreshes exactly those and an uninstall removes exactly those. With no file: empty. | Entries: path, kind (skill or completion), GoFin version |
+| `InstalledFiles` | Every skill and completion file GoFin placed outside `~/.gofin/`, so an update refreshes exactly those, an uninstall removes exactly those, and the CLI's `skill.inspect` reports what is installed. With no file: empty. | Entries: path, kind (skill or completion), GoFin version |
 
 ## Functions
 

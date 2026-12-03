@@ -69,7 +69,7 @@ Grouped by intent kind. Each intent also declares the privilege it needs (sectio
 | --- | --- |
 | I1 | Discovery: list available actions; explain and show the schema of each, including its contract (required and optional bounds, what is checked before authorization, how outcomes are observed). |
 | I2 | Reads: account and venue state (balances, positions, open orders); market data and quotes; protocol state; a portfolio snapshot across accounts with explicit coverage and incomplete results. |
-| I3 | Observation: a submitted intent's current outcome by its identity, bounded waiting for a change, both sides of a transfer, and listing the open intents: those with something sent that has not reached a final outcome, or with one operation executed and a later one not. An intent that sent nothing is not listed. |
+| I3 | Observation: a submitted intent's current outcome by its identity, bounded waiting for a change, optional verification of a caller-supplied external venue reference hint, both sides of a transfer, and listing the open intents: those with something sent that has not reached a final outcome, or with one operation executed and a later one not. An intent that sent nothing is not listed. |
 
 ### Execution intents
 
@@ -89,9 +89,9 @@ Grouped by intent kind. Each intent also declares the privilege it needs (sectio
 | S2 | Connections and credentials: enroll, rotate and remove exchange, wallet and pricing connections; generate wallets. |
 | S3 | Human-only venue account configuration: e.g. portfolios and profiles, subaccounts, margin settings, address books (saved withdrawal addresses), builder fees, sessions, abstraction modes, referrals, vault creation, exports and reports. |
 | S4 | Modes: enable, disable and inspect Yolo. |
-| S5 | Service lifecycle: install, start, stop, readiness check, update, uninstall. |
+| S5 | Service lifecycle: install, readiness check, update, repair, uninstall. |
 | S6 | Analytics: control and inspect whether reporting happens; report when allowed. |
-| S7 | Companion skill: install, refresh and remove. |
+| S7 | Companion skill: install, refresh, remove and inspect. |
 | S8 | Development environment: start, stop and reset; import disposable credentials; owned forks and fixtures. |
 | S9 | System reads: connection lists and status, mode status, readiness and configuration status. |
 

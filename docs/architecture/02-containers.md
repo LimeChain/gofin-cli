@@ -162,11 +162,11 @@ flowchart LR
 | C2 | `cli` | `broker` | Information and execution intents and system reads; outcomes | The broker verifies the caller is the human's user and validates every intent itself. |
 | C3 | `os` | `broker` | Starts the service when the CLI connects | Trusted. |
 | C4 | `broker` | `store` | Operations, configuration, secrets, Yolo state, through the protected-store library | Shared with `admin` and `installer`; database transactions for data, OS locks for maintenance windows. |
-| C5 | `broker` | `approval_helper` | Approval request with a GoFin-written summary; the decision | The summary is never written by the agent. |
+| C5 | `broker` | `approval_helper` | Approval request with the intent's action and terms; the decision | The prompt text is written by the approval helper from GoFin-derived terms, never by the agent. |
 | C6 | `approval_helper` | `auth` | Biometric prompt | Trusted. |
 | C7 | `human` | `auth`, `os` | Touch ID approval; sudo authentication | Direct, as L1 R5 and R9. |
 | C8 | `broker` | `chains`, `exchanges`, `apis` | As L1 R3, R6 and R7 | As L1 R3, R6 and R7. |
-| C9 | `cli`, `broker`, `admin` | `user_state` | The CLI reads and writes analytics settings and reads the update notice. The broker and the admin binary read the analytics settings of the human's user, to know whether they may report. | Not protected; holds nothing sensitive. The broker and the admin binary read it as root, and nothing that protects funds depends on it. |
+| C9 | `cli`, `broker`, `admin` | `user_state` | The CLI reads and writes analytics settings and reads the update notice and the record of installed skill and completion files. The broker and the admin binary read the analytics settings of the human's user, to know whether they may report. | Not protected; holds nothing sensitive. The broker and the admin binary read it as root, and nothing that protects funds depends on it. |
 | C10 | `cli`, `broker`, `admin`, `installer` | `analytics` | Each binary reports its own anonymous usage and errors, when the human allows it (the setting lives in user-level state) | As L1 R10. |
 | C11 | `cli` | `admin` | `exec sudo` with the system intent | Only reachable through sudo, i.e. the human's password. |
 | C12 | `admin` | `store` | Connections, secrets, Yolo state, through the protected-store library. For the review before a connection is removed it also reads the intents that used it. | As C4. |

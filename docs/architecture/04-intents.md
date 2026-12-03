@@ -1,9 +1,9 @@
 # C4 level 4: intents library
 
-- Status: agreed — first version, extended by the broker and the admin binary; the execution outcome is a draft with the changes agreed in review applied, not yet reviewed by the human as text; `Terms` is not designed yet
-- Date: 2026-12-01
+- Status: agreed
+- Date: 2026-12-03
 
-Code-level view of the intents library (`lib_intents`): the intents catalog and the shapes every intent shares. It is built into the CLI, the broker and the admin binary, so parsing, help, schemas and validation all come from the same definitions. This version covers what the [CLI](03-components-cli.md#libraries) needs; the broker and the admin binary add to it when their level 3 documents are written.
+Code-level view of the intents library (`lib_intents`): the intents catalog and the shapes every intent shares. It is built into the CLI, the broker and the admin binary, so parsing, help, schemas and validation all come from the same definitions.
 
 The library defines what an intent is and what comes back. It does not say how any intent is carried out or which container does it: it contains no venue code, reaches no external system and holds no secrets.
 
@@ -92,8 +92,8 @@ It also writes the few functions that need one arm per intent: finding the `Acti
 
 | Type | Purpose | Fields |
 | --- | --- | --- |
-| `IntentDefinition` (trait) | Implemented once per intent, by a type with no fields such as `UniswapSwap`. The implementation is the intent definition. Its facts are constants of the definition, not fields of a value, so no code can build a swap that claims another privilege. | Types `Bounds` and `Outcome`; constants `ACTION` (the action as text), `COMMANDS`, `PRIVILEGE`, `SUMMARY` (one sentence saying what the intent does) and `CHECKS` (one sentence for each thing GoFin verifies before it asks for authorization). `SUMMARY` and `CHECKS` are text for discovery only; no code acts on them. |
-| Bounds types, for example `SwapBounds` | A plain struct holding the bounds of an intent. A required bound is a plain field; an additional bound is an `Option`. Intents with the same bounds share one type. | The bounds, as public fields |
+| `IntentDefinition` (trait) | Implemented once per intent, by a type with no fields such as `UniswapSwap`. The implementation is the intent definition. Its facts are constants of the definition, not fields of a value, so no code can build a swap that claims another privilege. | Types `Bounds` and `Outcome`; constants `ACTION` (the action as text), `COMMANDS`, `PRIVILEGE`, `AUTHORIZATION_TTL` (for execution intents: how long an authorization lasts for that intent class, or route-selected for bridges), `SUMMARY` (one sentence saying what the intent does) and `CHECKS` (one sentence for each thing GoFin verifies before it asks for authorization). `SUMMARY` and `CHECKS` are text for discovery only; no code acts on them. |
+| Bounds types, for example `SwapBounds` | A plain struct holding the bounds of an intent. A required bound is a plain field; an additional bound is an `Option`. Where one bound selects conditionally required fields (such as `order_type` `Market` vs `Limit { output_amount }`, or `margin_mode` `Cross` vs `Isolated { max_leverage }`), those fields live on a tagged enum variant so the type and derived schema enforce the condition. Intents with the same bounds share one type. | The bounds, as public fields |
 | `Action` | The identifier of an intent, written `<venue>.<verb>`, for example `uniswap.swap`. An enum without fields, generated from the catalog list. | One variant per intent |
 | `Intent` | Any one intent: its action together with its bounds. This enum is the catalog as a type: a container that carries out intents matches on it without a catch-all arm, and the compiler then refuses to build until every intent is handled. | One variant per intent, holding that definition's `Bounds` |
 | `Outcome` | Any one intent's outcome. | One variant per intent, holding that definition's `Outcome` |
@@ -102,9 +102,9 @@ It also writes the few functions that need one arm per intent: finding the `Acti
 | `Privilege` | What an intent requires to be executed. | `None`, `ExecutionAuthorization`, `SystemAuthorization` |
 | `Description` | An intent definition as data, for discovery and help. Built from the definition's constants and from the schemas of its bounds and outcome types. Those types derive their schema (`schemars::JsonSchema`), with each field's doc comment as its meaning, so a description cannot disagree with the types. | Action, summary, commands, privilege, bounds (name, type, required or additional, meaning), outcome schema, checks |
 | `IntentId` | The identity of one submitted intent. The caller may choose it; otherwise the library creates a random one. | — |
-| `Request` | What the CLI sends to the responsible container. | `IntentId`, `Command`, and the `Intent`. A `continue`, `observe` or `dismiss` request carries only the `Action` in place of the intent. An `observe` request may also carry a wait: how long, in seconds, the caller is willing to wait for the outcome to change. |
+| `Request` | What the CLI sends to the responsible container. | `IntentId`, `Command`, and the `Intent`. A `continue`, `observe` or `dismiss` request carries only the `Action` in place of the intent. An `observe` request may also carry a `wait` (how long, in seconds, to wait for the outcome to change) and an optional external `reference` hint (a venue order ID or transaction hash for the broker to verify against the external system). |
 | `Response` | What comes back. | `IntentId`, `Action`, and `Result<Outcome, IntentError>` |
-| `ExecutionOutcome<R>` | The outcome shape execution intents share, so a caller reads every execution the same way, plus the result `R` of the particular intent (for a swap: the amounts in and out and the fees). | `Phase`, `NextAction`, whether the caller dismissed it, the `Terms` once they are known, a `Refusal` when it last stopped without sending, the result `R`, and one `OperationOutcome` per operation, in the order they are carried out. See [The execution outcome](#the-execution-outcome). |
+| `ExecutionOutcome<R>` | The outcome shape execution intents share, so a caller reads every execution the same way, plus the result `R` of the particular intent (for a swap: the amounts in and out and the fees). | `Phase`, `NextAction`, whether the caller dismissed it, the `Terms` once they are known, the `AuthorizationSummary` once authorized, a `Refusal` when it last stopped without sending, the result `R`, and one `OperationOutcome` per operation, in the order they are carried out. See [The execution outcome](#the-execution-outcome) and [Terms](#terms). |
 | `IntentError` | Why there is no outcome to return: the command line could not be decoded, the request was refused (an identity already in use, an identity the container does not know, or an action that is not the one the intent was submitted with), or no response arrived. An execution intent whose preparation refuses is not an error: its outcome says so. | Code, message, next action |
 
 Value types such as `Account`, `Asset`, `Network` and `Amount` are not defined here. They come from the domain types library (`lib_domain_types`), which the broker and its integrations use as well.
@@ -127,7 +127,8 @@ Every command on an execution intent returns its `ExecutionOutcome<R>`: `preview
 | --- | --- | --- |
 | `Phase` | Where the whole intent stands: the one value people see and callers branch on. | `NotStarted`, `InProgress`, `NeedsYou`, `Unconfirmed`, `Done`, `Failed`, `Cancelled`, by the rule below |
 | `NextAction` | The useful next step, with a message for people. | `Nothing`. `Observe { after }`: observe again, not before that time. `ActAtVenue`: the human must act at the venue; the attempt's `Attention` says where and why. `Continue { after }`: run `continue`, not before that time when one is given. |
-| `Terms` | What would be, or was, authorized. Present when the command prepared them, or once the intent is authorized. | Not designed yet; written with the authorization. The approval helper reads them in their JSON encoding to write the prompt. The intent's bounds as authorized, the limits derived for them, such as the maximum fee, and, once authorized, by whom and until when. |
+| `Terms` | What would be, or was, authorized. Present when the command prepared them, or once the intent is authorized. | See [Terms](#terms): family-level `details`, the `operations` actually needed, `fees`, and closed-enum `disclosures`. Sent to the approval helper in JSON without any provenance or time limit. |
+| `AuthorizationSummary` | Who authorized the terms and until when. Present on the outcome once authorized; never sent to the approval helper. | `by` (`Human`, `Yolo`, `Development`), `granted_at`, `valid_until` |
 | `Refusal` | Why the intent last stopped without sending: a preparation or the check across operations refused, the human declined, no answer came in time, this Mac cannot ask, or the authorization no longer covers what remains and no new one was given. | Code, message, the operation that caused it when one did |
 | `OperationOutcome` | One operation of the intent. | Its name, such as `erc20.approve`; `OperationPhase`; one `AttemptOutcome` per attempt that reached execution, oldest first |
 | `OperationPhase` | Where one operation stands, by the rule below. | `NotNeeded`, `NotStarted`, `InProgress`, `NeedsYou`, `Unconfirmed`, `Done`, `Failed`, `Cancelled` |
@@ -179,6 +180,7 @@ A deposit that needed an approval, observed while the deposit is not yet confirm
   "next_action": {"code": "observe", "after": "2026-11-19T10:15:30Z", "message": "Waiting for the deposit to confirm."},
   "dismissed": false,
   "terms": {"…": "…"},
+  "authorization": {"by": "human", "granted_at": "2026-11-19T10:14:55Z", "valid_until": "2026-11-19T10:29:55Z"},
   "result": {"…": "…"},
   "operations": [
     {"name": "erc20.approve", "phase": "done", "attempts": [
@@ -191,14 +193,48 @@ A deposit that needed an approval, observed while the deposit is not yet confirm
 }
 ```
 
+## Terms
+
+`Terms` is the exact financial contract derived in Prepare, sent to the [approval helper](03-components-approval-helper.md#the-request-and-the-answer), stored on each `Authorization` in the [protected store](04-protected-store.md#types), and checked by the broker before every send. It carries no freeform prose, no secret, no unsigned payload, no intent identity, and no authorization provenance or time limit (`AuthorizationSummary` sits beside it on `ExecutionOutcome`).
+
+| Type | Purpose | Fields |
+| --- | --- | --- |
+| `Terms<D>` | What an authorization covers for one execution intent. | `details: D` (one of the ~15 family-level resolved detail types below), `operations: Vec<String>` (only the operations needed in order; `NotNeeded` prerequisites are omitted), `fees: FeeTerms`, `disclosures: Vec<Disclosure>` |
+| Family detail types (`D`) | Resolved bounds and derived limits for one intent family: `MovementTerms`, `SwapTerms`, `OrderTerms`, `PerpOrderTerms`, `MarginTerms`, `LendingTerms`, `VaultTerms`, `LiquidityTerms`, `ClaimTerms`, `ApprovalTerms`, `WrapTerms`, `BridgeTerms`, `CancelTerms`, `EditTerms`, `SettingTerms`. | Exact resolved accounts (connection names, and full addresses for external recipients), exact resolved amounts (`all` resolved to a decimal), derived minimums/maximums (such as `min_output`, `max_shares`, `notional`, `provider`, `spender`), and verified display labels via `PricedAmount` |
+| `PricedAmount` | An exact asset amount paired with GoFin-verified display metadata so the approval helper can render human-readable prompts without network calls. | `asset` (exact contract, mint, `native`, or venue code), `symbol: Option<String>` (verified display symbol), `amount` (exact decimal string), `usd_estimate: Option<Amount>` (best-effort display only; never enforced) |
+| `FeeTerms` | Every cost ceiling across all operations and retries of the intent. | `network: Vec<FeeLimit>` (one per network touched), `venue: Vec<FeeLimit>`, `account_funding: Option<PricedAmount>` (Solana rent), `total_usd_estimate: Option<Amount>` |
+| `FeeLimit` | Whether a fee is bounded or set uncapped by the venue. | `Capped(PricedAmount)` or `Uncapped` |
+| `Disclosure` | Structured warnings or non-bound context the approval helper formats into prompt text when present. Closed enum; never arbitrary text from the broker or agent. | `UncappedVenueFee`, `NoGuaranteedMinimum`, `DestinationNotObservable`, `LockupPeriod { seconds }`, `ExpectedSettlement { seconds }`, `ProjectedHealthFactor { value }`, `CurrentSetting { value }` |
+
+Example `Terms<SwapTerms>` sent to the approval helper for a swap that does not need an approval:
+
+```json
+{
+  "details": {
+    "input_account": "base:main",
+    "output_account": "base:main",
+    "input": {"asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "symbol": "USDC", "amount": "250", "usd_estimate": "250.00"},
+    "min_output": {"asset": "0x4200000000000000000000000000000000000006", "symbol": "WETH", "amount": "0.071", "usd_estimate": "248.75"},
+    "max_slippage_bps": 50
+  },
+  "operations": ["uniswap.swap"],
+  "fees": {
+    "network": [{"capped": {"asset": "native", "symbol": "ETH", "amount": "0.00012", "usd_estimate": "0.40"}}],
+    "venue": [],
+    "total_usd_estimate": "0.40"
+  },
+  "disclosures": []
+}
+```
+
 ## Encoding
 
 Everything is JSON in UTF-8, written by the types themselves (`serde`). Amounts are decimal strings, never JSON numbers. A bound the intent does not define is an error, never ignored, so a misspelled additional bound cannot silently disappear.
 
 ```json
-{"id":"01JCQ7…","command":"execute","intent":{"action":"uniswap.swap","bounds":{"input_account":"base:main","input_asset":"USDC","input_amount":"250","output_asset":"WETH","output_account":"base:main"}}}
+{"id":"01JCQ7…","command":"execute","intent":{"action":"uniswap.swap","bounds":{"input_account":"base:main","input_asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","input_amount":"250","output_asset":"0x4200000000000000000000000000000000000006","output_account":"base:main"}}}
 {"id":"01JCQ7…","command":"continue","action":"uniswap.swap"}
-{"id":"01JCQ7…","command":"observe","action":"uniswap.swap","wait":30}
+{"id":"01JCQ7…","command":"observe","action":"uniswap.swap","wait":30,"reference":"0x9c…"}
 {"id":"01JCQ7…","command":"dismiss","action":"uniswap.swap"}
 {"id":"01JCQ7…","action":"uniswap.swap","outcome":{"…":"…"}}
 {"id":"01JCQ7…","action":"uniswap.swap","error":{"code":"…","message":"…","next_action":{"…":"…"}}}
@@ -206,13 +242,13 @@ Everything is JSON in UTF-8, written by the types themselves (`serde`). Amounts 
 
 `Request`, `Response` and the types inside them implement `Serialize` and `Deserialize`, so writing one as JSON text or reading it back is one `serde_json` call by the component that holds it. Bounds and outcome types derive them. For `Intent`, `Outcome`, `Request` and `Response` they are written by the macro and the library, not derived: the `action` key holds the definition's `ACTION` text and selects the type the `bounds` or the `outcome` is read as. Reading a `Request` from JSON applies the same form checks as `Request::new`. The library opens no connection and reads no stream: how a message travels, and how messages are kept apart on the way, belongs to the components that send and receive it. `--json` output carries a response in this encoding.
 
-A caller gives bounds in one of two forms, and both decode into the same bounds type. Under `--json` the bounds are one JSON object, as in the first line above. Otherwise each bound is a flag. A bound has one name, the field's name, used as its flag and as its JSON key.
+A caller gives bounds in one of two forms, and both decode into the same bounds type. Under `--json` the bounds may be given as one JSON object, as in the first line above. Otherwise each bound is a flag. A bound's canonical name is its `snake_case` field name (used as its JSON key and accepted as `--<field_name>`); flags also accept kebab-case aliases (`--input-account`) for human ergonomics. List bounds repeat the flag (`--orders a --orders b`), and asset-amount pairs use `<asset>=<amount>` (`--max_venue_fee USDC=1.50`).
 
 ## Functions
 
 | Function | Purpose | Inputs | Output | Used in |
 | --- | --- | --- | --- | --- |
-| `Request::new()` | Builds a request from what the Orchestrator took off the command line. Finds the action in the catalog, takes the command (the one given, or the one the intent implies) and decodes the bounds into that intent's bounds type. Uses the caller's `IntentId` when given and creates one otherwise; `continue`, `observe` and `dismiss` need the identity of the intent submitted earlier and take no bounds; `observe` may take a wait. Checks form only: a known action, a command the intent accepts, required bounds present, well-formed values, no unknown bounds. | The command, when the caller wrote one; the action as text; the bounds, as flag words or as one JSON object; an `IntentId` when the caller chose one; a wait, for `observe` | `Result<Request, IntentError>` | [Build a request](#build-a-request), [Describe](#describe-intents) |
+| `Request::new()` | Builds a request from what the Orchestrator took off the command line. Finds the action in the catalog, takes the command (the one given, or the one the intent implies) and decodes the bounds into that intent's bounds type. Uses the caller's `IntentId` when given and creates one otherwise; `continue`, `observe` and `dismiss` need the identity of the intent submitted earlier and take no bounds; `observe` may take a `wait` and an optional external `reference` hint. Checks form only: a known action, a command the intent accepts, required bounds present, well-formed values, no unknown bounds. | The command, when the caller wrote one; the action as text; the bounds, as flag words or as one JSON object; an `IntentId` when the caller chose one; a `wait` and optional `reference`, for `observe` | `Result<Request, IntentError>` | [Build a request](#build-a-request), [Describe](#describe-intents) |
 | `Request::action(&self)` | The action of the request's intent. | — | `Action` | [Build a request](#build-a-request) |
 | `Action::description(self)` | The intent definition as data. | — | `Description` | [Describe](#describe-intents) |
 | `Action::all()` | Every action in the catalog, in catalog order. | — | An iterator of `Action` | [Describe](#describe-intents) |
@@ -286,3 +322,7 @@ sequenceDiagram
 | How far a movement of funds has got is part of the result of the intents that move funds, not of the shared outcome. |
 | Everything is encoded as JSON, by `serde` on the types; descriptions and schemas are derived from the same types. `--json` output must be JSON, the approval helper is written in another language, and messages are small and rare, so a second, binary encoding would add a format to keep in step and save nothing a caller would notice. |
 | The library does no input or output. It turns its types into JSON text and back; the components that hold a connection carry the text. |
+| `Terms<D>` is separate from `AuthorizationSummary` (`by`, `granted_at`, `valid_until`). The approval helper receives only `action` and `terms`—never an intent ID, provenance or expiry—and `Terms` does not mutate once authorized. |
+| `Terms` uses ~15 family-level detail structs and a closed `Disclosure` enum rather than one struct per intent or broker-written prose, keeping the approval helper's Swift schema surface small while preserving strict typing and helper-owned prompt text. |
+| Where a bound field discriminates conditionally required fields (such as `order_type` `Market` vs `Limit { output_amount }` or `margin_mode` `Cross` vs `Isolated { max_leverage }`), those fields live on a tagged enum variant in the bounds type so Rust and the derived JSON Schema enforce the rule without doubling actions. Where the discriminator is hidden in an account or external pool type (Hyperliquid spot vs perp, Meteora DLMM vs DAMM v2), those are separate actions. |
+| Recovery of an uncertain submission with a caller-supplied external reference is an optional `reference` hint on `observe`, not a seventh command. It keeps the six-command surface intact while letting callers supply a lookup hint that the broker still verifies independently. |

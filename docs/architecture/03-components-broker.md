@@ -1,7 +1,7 @@
 # C4 level 3: broker service components
 
-- Status: draft — the components, the execution lifecycle, the outcome and two flows are written, with the changes agreed from four reviews applied; the decisions follow
-- Date: 2026-11-19
+- Status: agreed
+- Date: 2026-12-03
 
 Components of the broker service (`broker` in [02-containers.md](02-containers.md)): `gofin-broker`, the root service that holds secrets, signs, and carries out the intents the CLI sends it.
 
@@ -185,7 +185,7 @@ What always holds:
 | `preview` | The intent's prepare stage. The outcome states the terms that would be authorized. | Nothing |
 | `execute` | Stores the intent under its identity, refusing an identity already in use, then runs the intent's three stages. | The intent, its operations, its authorizations, each attempt that reaches execute, and why it stopped when it stops without sending |
 | `continue` | Loads the intent by its identity and resumes its execute stage: it observes what was sent and goes on from there. An intent that has no authorization yet is prepared and authorized first. | The same, as it goes on |
-| `observe` | Observes what was sent and returns the outcome. When the caller gives a wait, it keeps observing until the outcome changes or the wait is over, up to a fixed maximum. It sends nothing. | New facts |
+| `observe` | Observes what was sent and returns the outcome. When the caller gives a `wait`, keeps observing until the outcome changes or the wait is over, up to a fixed maximum. When the caller gives an external `reference` hint, fetches it from the external system, verifies that it matches the stored intent's account, asset, direction, amount and time window, and appends an observation only if verified. Sends nothing. | New facts |
 | `dismiss` | Marks an open intent that is not in progress as dismissed, so it is no longer listed, and returns the outcome. It changes no fact about what was sent, and refuses any other intent. | That it was dismissed |
 
 The intent is stored before its prepare stage. So every `execute` leaves an intent the caller can observe, including one that stopped before authorization and sent nothing.
@@ -225,7 +225,7 @@ The caller always gets the outcome of the intent, never of an operation alone: a
 - A confirmed execution stays executed when its fees or USD estimates are not known. A value that is not known is written as `unknown` in the intent's result, never left out.
 - An execution that differs from the authorized terms stays executed and is reported as a discrepancy. It is never relabelled, rewritten or turned into `unknown`.
 - A later observation that fails erases no established fact. Observations that conflict are both kept, and the attempt's state is `unknown` until evidence settles it.
-- An operation whose far side happens without GoFin sending anything, such as a withdrawal, is executed only when the funds are credited there, and failed when they come back to the source. Until then its attempt is pending and is followed. How far the funds have got is part of that intent's own result.
+- An operation whose far side happens without GoFin sending anything, such as a withdrawal, is executed when the funds are credited there, and failed when they come back to the source. Until then its attempt is pending and is followed. Where GoFin cannot read the destination network, it is executed when the source venue reports completion with a reference, `destination_reference` stays `unknown`, and `Terms` carries `DestinationNotObservable` before authorization. How far the funds have got is part of that intent's own result.
 - An operation whose latest attempt was cancelled at the external system is `cancelled`, and so is the intent: nothing more is sent for it, and what executed before the cancellation stays in the result. An attempt its own operation cancelled in a retry is followed by the attempt that takes its place, so this does not apply to it.
 
 ## Flows
@@ -329,3 +329,22 @@ sequenceDiagram
 2. Had the first attempt still been able to execute, the Intent manager would observe it and, once the time evidence was expected within had passed, retry it. For a transaction the operation then prepares one that takes the first one's place, at a higher fee, and that fee has to fit what is left of the maximum fee. For an operation that cannot be retried that way, such as an order at an exchange, nothing is sent.
 3. If the preparation refuses (the price moved out of the bounds), nothing is sent and the outcome says why.
 4. The new terms come from preparing again what remains. The first authorization is kept, so the reverted attempt can still be judged against the terms it was sent under.
+
+## Decisions
+
+| Decision |
+| --- |
+| Execution runs through one shared Intent manager and one shared 6-stage Operation manager (Collect, Evaluate, Build, Simulate, Execute, Observe) rather than per-intent runners, so safety invariants—storing submission identity before send, checking terms across retries, never re-sending uncertain attempts—are enforced once. |
+| Adapters are stateless and read nothing from the store: they receive only public connection details and a `Signer`, and make no lifecycle or policy decisions. This keeps integrations small and isolates secret access to creating a `Signer`. |
+| The broker creates a `Signer` on demand per connection rather than caching secrets globally; each `Signer` loads `ConnectionWithSecret` for its call and wipes it on drop, so rotations and removals take effect immediately. |
+| A payload prepared before authorization is sent as prepared without re-checking external conditions (Q9, K7); only payloads built after authorization (later operations of a multi-operation intent, or retries) are prepared on fresh facts and checked against remaining terms. Re-checking pre-built payloads adds latency and failure modes without preventing execution-time changes. |
+| Prepared unsigned payloads are never persisted across commands. Keeping them would add stale-quote and stale-nonce state; `continue` prepares fresh on current facts under the existing authorization. |
+| A command obtains at most one new authorization (from the human or from Yolo) and returns the outcome if another is needed later, so one invocation never prompts the human twice (Q4); `continue` decides about the next. |
+| `ExecutionOutcome` (`Phase` and `NextAction`) is computed on read from stored facts rather than persisted as status columns, because validity depends on the current clock (authorization expiry, observation deadlines) and live Yolo state. |
+| The intent record is stored before its Prepare stage, so every `execute` leaves an observable `IntentId`—even when preparation refuses or authorization is declined—and a lost response can distinguish "never arrived" from "stopped early". |
+| Concurrency on one operation is enforced atomically by `OperationRecord::start_attempt` in SQLite; there are no cross-intent locks, balance reservations, or background tasks outside commands (Q2, K6, K8). |
+| Intents store each connection's immutable `ConnectionId` alongside its name, so removing a connection and reusing its name for a different account never lets an older intent act on or observe the wrong account. |
+| Omitted additional protections follow the same preparation rules under Touch ID and Yolo so `preview` predicts `execute` accurately: conservative derived defaults for slippage/output floors, fees, Solana rent and execution defaults; explicit `Terms.disclosures` for venue-uncapped fees or proceeds; and unenforced lending risk bounds with projected health factor disclosed when omitted. |
+| Authorization expiry is chosen by intent class—15 minutes for ordinary execution intents, 24 hours for medium-latency multi-operation intents (`papertrade.withdraw`, CCTP `bridge.execute`), and 14 days for canonical L2-to-L1 bridge withdrawals—so long-running multi-stage intents do not force extra prompts while short-lived intents stay tightly bounded. |
+| Withdrawals to networks GoFin cannot read are allowed rather than refused, completing when the source venue reports finality with a reference, leaving `destination_reference` as `unknown` and disclosing `DestinationNotObservable` before authorization (Q10). |
+| `observe` accepts an optional external `reference` hint treated as untrusted input: the broker verifies it against the external system and stored intent details before recording an observation, preserving recovery (Q2) without a separate command or blind trust. |

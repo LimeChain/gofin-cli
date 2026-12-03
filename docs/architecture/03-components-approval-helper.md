@@ -1,7 +1,7 @@
 # C4 level 3: approval helper components
 
-- Status: draft in review by the human. Changed in that review and not yet reviewed independently: the helper writes the summary from the intent's terms
-- Date: 2026-12-01
+- Status: agreed
+- Date: 2026-12-03
 
 Components of the approval helper (`approval_helper` in [02-containers.md](02-containers.md)): `GoFin`, a small native macOS program in Swift. The broker starts one for each authorization it needs from the human. The broker sends it the intent's action and terms. The helper writes the summary of them, shows it in the operating system's biometric prompt, and answers with the human's decision. It exists because the broker is a root service outside the human's login session and cannot show a prompt there itself.
 
@@ -67,7 +67,7 @@ Both are one line of JSON in UTF-8.
 | Message | Field | Meaning |
 | --- | --- | --- |
 | Request | `action` | Which intent the human is asked to approve. It selects the formatter. |
-| Request | `terms` | What would be authorized: the `Terms` of the [intents library](04-intents.md#the-execution-outcome), in its JSON encoding. The broker sends them as it derived them and writes no text for the prompt. |
+| Request | `terms` | What would be authorized: `Terms<D>` of the [intents library](04-intents.md#terms) in JSON (`details`, `operations`, `fees`, `disclosures`), using ~15 shared family detail structs and verified display symbols. The broker sends them as derived, writes no text for the prompt, and never sends `AuthorizationSummary` or any expiry. |
 | Answer | `answer` | `approved`: the human approved with Touch ID. `declined`: the human cancelled, or the biometric check failed. `unavailable`: no biometric approval is possible on this Mac right now, for example no sensor, none enrolled, or no login session with a screen. |
 
 The request carries nothing else: no secret, no payload, no account credentials, no identity of the intent and no time limit. How long the human has is the broker's business: it stops the helper when the time is up, which closes the prompt.

@@ -1,7 +1,7 @@
 # C4 level 3: CLI components
 
-- Status: agreed — components and flows; the caller contract and decisions are added after the broker's lifecycle and outcome
-- Date: 2026-11-17
+- Status: agreed
+- Date: 2026-12-03
 
 Components of the CLI (`cli` in [02-containers.md](02-containers.md)): `gofin`, the only GoFin binary a caller runs. It runs as the human, whether the human or the agent started it, and holds no secrets.
 
@@ -37,8 +37,8 @@ flowchart LR
   cli_broker_client -- "CL3 request / response<br/>(user socket)" --> broker
   cli_orchestrator -- "CL4 activity, then response<br/>and update notice" --> cli_renderer
   cli_renderer -- "CL5 result" --> caller
-  cli_orchestrator -- "CL6 analytics<br/>setting" --> cli_settings_manager
-  cli_settings_manager -- "CL7 analytics<br/>settings" --> user_state
+  cli_orchestrator -- "CL6 analytics setting,<br/>skill inspect" --> cli_settings_manager
+  cli_settings_manager -- "CL7 analytics settings,<br/>installed files" --> user_state
   cli_orchestrator -- "CL8 system intents needing<br/>elevated privileges" --> cli_launcher
   cli_launcher -- "CL9 exec sudo" --> admin
   cli_launcher -- "CL10 exec sudo: update,<br/>repair, uninstall" --> installer
@@ -58,7 +58,7 @@ The human and the agent (`human` and `agent` at level 1) reach the CLI in the sa
 | `cli_orchestrator` | Component | Orchestrator | The binary's entry point. Runs one command line: reads the caller's options (human output or `--json`, and an identity for the intent when the caller chose one) and the command word when there is one, and passes the rest to the intents library, which returns the request (the command, the intent and its identity). Routes the request: it holds the table of which container is responsible for each intent (below) and passes the request to the component that reaches that container. Discovery and help it answers itself, from the catalog in the intents library, without the broker. Hands the response to the Renderer and sets the exit status. A command line that cannot be decoded becomes a structured error and nothing is sent anywhere. Decides nothing about whether an intent is allowed. Reports usage and errors through the analytics reporter library. |
 | `cli_broker_client` | Component | Broker client | Sends one request to the broker over the user socket and returns the broker's response. Each command line is one connection, and each message on it is one line: the request or the response as the intents library encodes it. Connecting is what makes the operating system start the broker. When the broker cannot be reached, refuses to work or stops answering, it returns an error that says which of these happened, the intent's identity and the next step; it never sends a request a second time on its own. |
 | `cli_renderer` | Component | Renderer | Writes the response for the caller. Human output states what was asked, the result and the useful next step, with color and an activity indicator while work runs, through the terminal presenter library, and only when writing to a terminal that supports them. `--json` output is exactly one JSON document, a result or a structured error, with no prompts, animation or color. Adds the update notice to either form. Changes nothing in the response and decides nothing. |
-| `cli_settings_manager` | Component | Settings manager | Shows and changes the analytics setting through the user-level state library. |
+| `cli_settings_manager` | Component | Settings manager | Shows and changes the analytics setting and inspects installed skill and completion files (`skill.inspect`) through the user-level state library. |
 | `cli_update_notifier` | Component | Update notifier | Reads the update notice through the user-level state library and gives it to the Orchestrator for the Renderer. After the command's result is written, asks the Launcher to start the update check when the last check is older than a day. |
 | `cli_launcher` | Component | Launcher | Starts GoFin's other binaries, the ones installed next to the CLI. For a system intent that needs elevated privileges it replaces the CLI process with `sudo`, started so that it always asks for the password, running the admin binary, with the command line passed on unchanged, the caller's options included, or the installer, with its mode; from then on that binary talks to the human. For the update check it spawns `gofin-installer check` detached, without sudo, and does not wait. Never passes a secret: the admin binary collects secrets itself. |
 
@@ -71,7 +71,7 @@ The intent's definition, in the intents library, says what the intent is: its bo
 | Intents | Commands | Privilege to execute | Responsible container | Path in the CLI |
 | --- | --- | --- | --- | --- |
 | Discovery and help (I1) | `read`, implied | — | CLI | Orchestrator, from the intents library |
-| Analytics setting (S6) | `read` to show it, `execute` to change it, both implied | None | CLI | Settings manager |
+| Analytics setting (S6), companion skill inspection (S7) | `read` to show/inspect, `execute` to change analytics, all implied | None | CLI | Settings manager |
 | Reads (I2), listing submitted intents (I3) | `read`, written | — | Broker | Broker client |
 | System reads (S9) | `read`, implied | — | Broker | Broker client |
 | Execution intents (X1 to X5), including the venue configuration that needs only execution authorization (the rest of S3) | `preview`, `execute`, `continue` (X3), `observe` (I3) and `dismiss` (X4), written | Execution authorization | Broker | Broker client |
@@ -87,7 +87,7 @@ Shared code built into the components above; not components themselves.
 | `lib_intents` | Intents library | Orchestrator, Broker client, Renderer | The catalog of intents and the shapes they share ([04-intents.md](04-intents.md)). The catalog has one definition per intent (for example `uniswap.swap`): its `action`, its required and optional bounds, the commands it accepts, the privilege it needs, the shape of its outcome and its description for discovery. How an intent is carried out, and by which container, is not part of its definition. The library builds a request from what the Orchestrator took off the command line, describes intents for discovery and help, and encodes the request and the response that carries the intent's outcome, as JSON, for the broker socket and for `--json` output. Also used by the broker and the admin binary, so parsing, help, schemas and validation come from the same definitions. |
 | `lib_domain_types` | Domain types library | Renderer, and every component through the intents library | The value types bounds and outcomes are made of: exact quantities and explicit asset, network and account identities. Used by every binary that handles intents. |
 | `lib_presenter` | Terminal presenter library | Renderer | Color, the activity indicator and the layout of messages for human output, honoring `NO_COLOR`, `TERM=dumb` and redirection. Also used by the installer and the admin binary, so all three look the same to the human. |
-| `lib_user_state` | User-level state library | Settings manager, Update notifier | Reading and writing the analytics settings and reading the update notice in `~/.gofin/` ([04-user-level-state.md](04-user-level-state.md)). |
+| `lib_user_state` | User-level state library | Settings manager, Update notifier | Reading and writing the analytics settings, reading the record of installed skill and completion files, and reading the update notice in `~/.gofin/` ([04-user-level-state.md](04-user-level-state.md)). |
 | `lib_reporter` | Analytics reporter library | Orchestrator | Reporting usage and errors when the human allows it. Used by every binary. |
 
 ### Relationships
@@ -99,8 +99,8 @@ Shared code built into the components above; not components themselves.
 | CL3 | `cli_broker_client` | `broker` | One request and its response over the user socket, each one line in the intents library's encoding (L2 C2) |
 | CL4 | `cli_orchestrator` | `cli_renderer` | Start the activity indicator while work runs; then the response and the update notice |
 | CL5 | `cli_renderer` | `agent`, `human` | The result on standard output: human text or one JSON document (L2 C1) |
-| CL6 | `cli_orchestrator` | `cli_settings_manager` | Show or change the analytics setting |
-| CL7 | `cli_settings_manager` | `user_state` | Analytics settings, through the user-level state library (L2 C9) |
+| CL6 | `cli_orchestrator` | `cli_settings_manager` | Show or change the analytics setting, or inspect installed skill and completion files |
+| CL7 | `cli_settings_manager` | `user_state` | Analytics settings and installed-files record, through the user-level state library (L2 C9) |
 | CL8 | `cli_orchestrator` | `cli_launcher` | A system intent that needs elevated privileges |
 | CL9 | `cli_launcher` | `admin` | `exec sudo` with the system intent (L2 C11) |
 | CL10 | `cli_launcher` | `installer` | `exec sudo` with `update`, `repair` or `uninstall` (L2 C16) |
@@ -251,6 +251,7 @@ sequenceDiagram
 ```
 
 1. The settings are loaded first and saved whole, so a change keeps the installation ID and the notice flag.
+2. `skill.inspect` takes the same path through the Settings manager, loading `InstalledFiles` from user-level state and writing nothing, so it works even when the broker is down.
 
 ### Update check
 
@@ -281,3 +282,44 @@ sequenceDiagram
 
 1. The notice is a local file, read after the response is ready. The check is only started, after the result is written, and the CLI does not wait for it, so the network never delays a command.
 2. The check writes its result as the next update notice ([installer check flow](03-components-installer.md#check)); a later command shows it.
+
+## Caller contract
+
+### Invocation grammar
+
+- **Written-command intents** (reads and execution intents): `gofin <command> <action> [options and bounds]`, where `<command>` is `read`, `preview`, `execute`, `continue`, `observe` or `dismiss`.
+- **Implied-command intents** (discovery and system intents): `gofin <action> [options and bounds]`, for example `gofin capabilities`, `gofin explain uniswap.swap`, `gofin update`, `gofin yolo.on`, `gofin skill.inspect`.
+- **Global options:** `--json` (machine contract), `--id <INTENT_ID>` (caller-chosen identity on `execute`; target identity on `continue`, `observe` and `dismiss`), `--wait <SECONDS>` and `--reference <VENUE_REF>` (on `observe`), `--verbose` (extra detail in human output).
+- **Bounds:** given either as flags (`--<field_name> <value>`, using the canonical `snake_case` field name or its kebab-case alias; repeated for lists; `<asset>=<amount>` for asset-amount pairs) or, under `--json`, as one JSON object (`--bounds '{...}'` or standard input). Unknown bounds are always rejected at decode time.
+
+### Machine output (`--json`)
+
+- Standard output is always exactly one UTF-8 JSON object: the `Response` defined in [04-intents.md](04-intents.md#encoding), with an optional top-level `update_available` object (`{"version": "...", "command": "gofin update"}`) when `UpdateNotice` names a newer verified release.
+- Standard error is empty; there are no prompts, animation or color.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Completed cleanly: `read`, `preview`, `observe`, `dismiss`, discovery and system intents, and `execute` / `continue` reaching `done`. |
+| `1` | Request or operational error (`IntentError`: invalid syntax or bounds, unknown action or identity, broker unreachable, sudo or session refusal). |
+| `2` | Execution stopped without completing (`execute` / `continue` returning `failed` or `cancelled`). |
+| `3` | Execution still open (`execute` / `continue` returning `in_progress`, `needs_you` or `unconfirmed`; the caller follows `next_action`). |
+
+### Human output
+
+- States what was asked, the outcome or phase and the useful next step; attempt details and raw references sit behind `--verbose`.
+- The activity indicator writes to standard error only when attached to an interactive terminal that supports it (honoring `NO_COLOR`, `TERM=dumb` and redirection), and is always cleared before writing the result.
+- When an update is available, a one-line notice is shown after the result.
+
+## Decisions
+
+| Decision |
+| --- |
+| Six uniform commands (`read`, `preview`, `execute`, `continue`, `observe`, `dismiss`), implied when an intent accepts only one, replace venue-specific subcommands while keeping single-command system intents concise (`gofin update`, not `gofin execute update`). |
+| The CLI owns the container routing table as an exhaustive match on `Action`, so the compiler refuses to build while any intent lacks a container, without coupling `lib_intents` to container topology. |
+| Discovery and help (`capabilities`, `explain`) are answered directly by the CLI from the compiled catalog so they work even when the broker is stopped or broken and incur no IPC overhead. |
+| The CLI fixes the `IntentId` before sending and never retries a broker request on its own; returning an error with that `IntentId` lets the caller safely run `continue` rather than risking a blind resend (C2). |
+| System intents that need elevated privileges use `exec sudo` to hand terminal control directly to `gofin-admin` or `gofin-installer`, keeping secrets and confirmation out of the CLI and preserving the target binary's exit status. |
+| The update notice is read from a local file before rendering and `gofin-installer check` is spawned detached after output is written, so network checks never delay a command (Q6, Q8), while `update_available` in `--json` ensures agents learn about updates too. |
+| Four semantic exit codes (`0` done/read, `1` error, `2` failed/cancelled, `3` open/non-final) let scripts and agents branch without parsing output, while `--json` always prints the full structured `Response`. |
