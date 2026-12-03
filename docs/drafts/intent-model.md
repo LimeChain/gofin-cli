@@ -2,7 +2,7 @@
 
 - Status: paused (2026-11-04) — general model agreed; per-operation schemas agreed for sections 8.1–8.10; section 9 lists open items. Resumes after the architecture work, which must leave room for this model.
 - Date: 2026-11-02, last updated 2026-11-04
-- Builds on: [execution simplification](execution-simplification.md) and its implementation in PR #67
+- Builds on: the execution simplification implemented in PR #67, whose product decisions are now in the [inputs](../architecture/00-inputs.md)
 
 ## 1. Why
 

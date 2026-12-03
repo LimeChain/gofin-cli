@@ -1,4 +1,4 @@
-# C16 level 2: containers
+# C4 level 2: containers
 
 - Status: agreed
 - Date: 2026-11-07
@@ -49,6 +49,7 @@ flowchart LR
   broker -- "C8 Reads, orders,<br/>transfers" --> exchanges
   broker -- "C8 Quotes,<br/>state, data" --> apis
   cli -- "C9 Settings,<br/>update notice" --> user_state
+  broker -- "C9 Analytics<br/>settings" --> user_state
   broker -- "C10 Usage and errors" --> analytics
 ```
 
@@ -88,7 +89,8 @@ flowchart LR
   installer -- "C10 Usage and errors" --> analytics
   cli -- "C11 exec sudo:<br/>system intents" --> admin
   admin -- "C12 Connections, secrets,<br/>Yolo state" --> store
-  admin -- "C13 Subaccounts" --> exchanges
+  admin -- "C13 Credential check,<br/>subaccounts" --> exchanges
+  admin -- "C9 Analytics<br/>settings" --> user_state
   cli -- "C14 spawn, no sudo:<br/>daily update check" --> installer
   installer -- "C15 Update notice<br/>(check, as the human)" --> user_state
   cli -- "C16 exec sudo: update,<br/>repair, uninstall" --> installer
@@ -96,6 +98,7 @@ flowchart LR
   installer -- "C17 Manifests, signatures,<br/>certificates, archives" --> release_artifacts
   installer -- "C18 Init, migrations,<br/>removal" --> store
   installer -- "C19 Service<br/>registration" --> os
+  admin -- "C19 Session checks,<br/>randomness" --> os
   installer -- "C20 Skill,<br/>completions" --> user_state
   human -- "C21 curl … | sh<br/>(first install)" --> bootstrap
   bootstrap -- "C22 Archive<br/>(hash pinned)" --> release_artifacts
@@ -163,17 +166,17 @@ flowchart LR
 | C6 | `approval_helper` | `auth` | Biometric prompt | Trusted. |
 | C7 | `human` | `auth`, `os` | Touch ID approval; sudo authentication | Direct, as L1 R5 and R9. |
 | C8 | `broker` | `chains`, `exchanges`, `apis` | As L1 R3, R6 and R7 | As L1 R3, R6 and R7. |
-| C9 | `cli` | `user_state` | Reads and writes analytics settings; reads the update notice | Not protected; holds nothing sensitive. |
+| C9 | `cli`, `broker`, `admin` | `user_state` | The CLI reads and writes analytics settings and reads the update notice. The broker and the admin binary read the analytics settings of the human's user, to know whether they may report. | Not protected; holds nothing sensitive. The broker and the admin binary read it as root, and nothing that protects funds depends on it. |
 | C10 | `cli`, `broker`, `admin`, `installer` | `analytics` | Each binary reports its own anonymous usage and errors, when the human allows it (the setting lives in user-level state) | As L1 R10. |
 | C11 | `cli` | `admin` | `exec sudo` with the system intent | Only reachable through sudo, i.e. the human's password. |
-| C12 | `admin` | `store` | Connections, secrets, Yolo state, through the protected-store library | As C4. |
-| C13 | `admin` | `exchanges` | Subaccount creation and removal | Venue code limited to connection operations. |
+| C12 | `admin` | `store` | Connections, secrets, Yolo state, through the protected-store library. For the review before a connection is removed it also reads the intents that used it. | As C4. |
+| C13 | `admin` | `exchanges` | A read-only check of a new credential; subaccount creation and removal | Venue code limited to connection operations. It sends no order, transfer or withdrawal. |
 | C14 | `cli` | `installer` | About once a day starts `gofin-installer check` as the human, without sudo | The check mode needs no privilege and touches only user-level state; every other installer mode refuses to run without root. |
 | C15 | `installer` | `user_state` | `check` records the latest verified release as an update notice | Written as the human; only verified releases are announced. |
 | C16 | `cli` | `installer` | `exec sudo` with update, repair or uninstall. First install is started by the bootstrap installer (C23), not the CLI. | Only reachable through sudo. |
 | C17 | `installer` | `release_site`, `release_artifacts` | Pointer and revocation list from the site; manifest, signature, release-key certificate and archives from the artifacts | The pointer is a hint; nothing from a release runs until its manifest signature verifies. |
 | C18 | `installer` | `store` | Initialization, migrations, removal, through the protected-store library | Holds the maintenance lock exclusively. |
-| C19 | `installer` | `os` | Registers, starts and stops the broker service | Trusted. |
+| C19 | `installer`, `admin` | `os` | The installer registers, starts and stops the broker service. The admin binary reads which program opened its terminal and which processes run in it, to establish that the human is present, and takes random bytes for a generated wallet key. | Trusted. |
 | C20 | `installer` | `user_state` | Companion skill and shell completions, written as root and left owned by the human | — |
 | C21 | `human` | `bootstrap` | Runs the bootstrap script fetched from the release site (`curl … \| sh`) | Trusted only through HTTPS, as L1 R11. |
 | C22 | `bootstrap` | `release_artifacts` | Archive for this platform | Checked against the hash the script carries before anything runs. |

@@ -16,8 +16,7 @@
 - Preserve credentials, financial history, pending identities and historical approval bindings across upgrades. Use versioned migrations and test interrupted upgrades where persistence changes.
 - Keep public help, discovery, schemas and examples aligned with actual behavior. Preserve venue-specific meanings and report incomplete observations honestly.
 - Keep companion skills discovery-first. Do not copy changing provider, network, protocol, asset, route or operation catalogs; operation-specific command examples; schema fields; option inventories; timeouts; fee or slippage defaults; or numeric product limits into a skill. Skills should retain stable safety, authorization, accounting and recovery invariants, then direct the agent to the installed `gofin --help` and `gofin capabilities --json`, followed by current `gofin explain NAME --json`, `gofin schema NAME --json` and relevant live reads. If the installed CLI is unavailable, report current runtime support as unverified and distinguish repository intent or historical evidence from installed capability.
-- Preserve Aave V3 market, reserve, collateral and debt identities independently. Keep market selection and health/debt bounds fixed through preview, approval and dispatch; test supported markets through their owned fork targets.
-- Make the smallest complete change. Fix defects within the requested workflow; keep unrelated improvements separate and avoid speculative abstractions or extra release gates.
+- Preserve Aave V3 market, reserve, collateral and debt identities independently. Keep market selection and health/debt bounds fixed through preview, approval and dispatch; test supported markets through their owned fork targets.- Make the smallest complete change. Fix defects within the requested workflow; keep unrelated improvements separate and avoid speculative abstractions or extra release gates.
 
 ## Read only what the task needs
 
@@ -39,7 +38,7 @@ Read relevant sections rather than entire manuals. Use existing source and tests
 
 Production credentials, policy and authorization belong to the protected broker. Keep OS authentication behind `gofin-authorization`; enforce each action’s approved native financial terms independently at dispatch. Never expose production secrets to agent tools or collect them in chat. Protected, default-off Yolo mode is an explicit product exception to per-action human approval: only the verified human Apple Terminal or macOS system OpenSSH session and fresh sudo path may enable or disable it. It is a typed financial authorization source, never a client flag, environment switch, development-mode inference or permission to change protected configuration. Preserve every native financial bound and validation check. Personal USD limits are retired; enabled Yolo is bounded by each action’s terms.
 
-Yolo disable invalidates unused Yolo-derived authority. Durable submission admission is the cutoff: admitted immutable submissions may finish dispatch and reconciliation after disable; unadmitted work cannot gain Yolo authority. Re-enabling never revives an earlier activation's unused action authority. Record the authoritative activation identity, revision and concrete attempt check time. See [the security contract](docs/security.md#protected-yolo-authority).
+Yolo disable invalidates unused Yolo-derived authority. Durable submission admission is the cutoff: admitted immutable submissions may finish dispatch and reconciliation after disable; unadmitted work cannot gain Yolo authority. An authorization Yolo gave holds while Yolo is on and it has not expired: re-enabling Yolo makes an unexpired one usable again, and Yolo activations carry no identity. See [the security contract](docs/security.md#protected-yolo-authority).
 
 The isolated development environment is agent-controlled and separate from the installed service. Production enrollment and human-only policy-change rules do not prohibit its supported disposable-credential setup, native test bounds or automatic development approval. Keep those capabilities confined to the development examples. Default automated tests use synthetic credentials and isolated local fixtures.
 
@@ -74,20 +73,12 @@ make dev-env-stop
 
 ## Architecture documentation
 
-The target architecture lives in [docs/architecture](docs/architecture/README.md), following the C4 model. When writing or changing it:
+The target architecture lives in [docs/architecture](docs/architecture/README.md), following the C4 model. To write, change or review it, use the [$c4-architecture skill](skills/c4-architecture/SKILL.md) and follow it. New work that adds or changes anything those documents describe includes updating them, by the same skill. Keep the rules for writing architecture documents in that skill rather than duplicating them here. Review renders and reviewer briefs belong in ignored `.context/`.
 
-- Before writing or changing a level document, read [the inputs](docs/architecture/00-inputs.md) and every level above it in full, and the documents at its own level that share elements with it.
-- Use the inputs vocabulary exactly. Drafts and current code may use older terms: translate them before they reach a level document. A new term is added to the vocabulary before a level document uses it.
-- Keep it concise: one Markdown file per C4 level, split into a few files only where a level needs it (one per container at level 3; level 4 only for crucial, unintuitive or tricky parts). No separate decision records: agreed decisions are one-line entries in a "Decisions" section of the level document they shape. Flows and lifecycles live in the level document they belong to.
-- Tables are the source of truth and diagrams are views; diagrams are Mermaid in Markdown and must agree with the tables.
-- Diagram node IDs match table IDs, and an element keeps its ID across levels.
-- Number relationships in the order data moves through the main flows, so a reader can follow a flow through the diagram by its numbers; where a diagram shows several independent flows, number one flow after another.
-- At level 3, a container's elements table lists its components plus any element first introduced at that level; elements defined at levels 1 and 2 appear in diagrams without rows.
-- Shared libraries are code built into components, not components: do not draw them in level 3 diagrams. List them in a "Libraries" table (named "<job> library", ID `lib_*`) and name the library in the relationships and flow steps that use it.
-- A level 4 document describes one module's contract only: its types, functions and file formats, the flows of its main uses, and its decisions. Types have a Type, Purpose and Fields table; functions have a Function, Purpose, Inputs, Output and Used in table; flows are sequence diagrams of the functions a caller triggers, in order, leaving their purpose to the table. Describe inputs and outputs, never how callers obtain or store them; that belongs to levels 2 and 3.
-- Name components after the job they do, like a Rust trait: an agent noun such as "Service manager" or "Downloader", not a topic such as "Service registration". The ID follows the name (`in_service_manager`).
-- Never convey meaning only through color, line style, grouping or position; state it in a table or prose.
-- Do not commit rendered images; review renders belong in ignored `.context/`.
+Specific to GoFin's architecture:
+
+- At level 4, prefer idiomatic Rust: typestates checked by the compiler, constructors over setters, public fields over getters, and traits that let a type load and persist itself.
+- These risks in release and install were considered and accepted. Do not propose mitigations for them again without a new reason: a first install trusts the release site through HTTPS only, with no out-of-band fingerprint; the installer does not check the pinned archive hash again as root; `sudo` is found through `PATH`; signing keys are passed to the signing tool in environment variables.
 
 ## Completion and documentation
 

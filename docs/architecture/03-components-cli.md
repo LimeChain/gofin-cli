@@ -60,11 +60,11 @@ The human and the agent (`human` and `agent` at level 1) reach the CLI in the sa
 | `cli_renderer` | Component | Renderer | Writes the response for the caller. Human output states what was asked, the result and the useful next step, with color and an activity indicator while work runs, through the terminal presenter library, and only when writing to a terminal that supports them. `--json` output is exactly one JSON document, a result or a structured error, with no prompts, animation or color. Adds the update notice to either form. Changes nothing in the response and decides nothing. |
 | `cli_settings_manager` | Component | Settings manager | Shows and changes the analytics setting through the user-level state library. |
 | `cli_update_notifier` | Component | Update notifier | Reads the update notice through the user-level state library and gives it to the Orchestrator for the Renderer. After the command's result is written, asks the Launcher to start the update check when the last check is older than a day. |
-| `cli_launcher` | Component | Launcher | Starts GoFin's other binaries, the ones installed next to the CLI. For a system intent that needs elevated privileges it replaces the CLI process with `sudo` running the admin binary, with the command line passed on unchanged, the caller's options included, or the installer, with its mode; from then on that binary talks to the human. For the update check it spawns `gofin-installer check` detached, without sudo, and does not wait. Never passes a secret: the admin binary collects secrets itself. |
+| `cli_launcher` | Component | Launcher | Starts GoFin's other binaries, the ones installed next to the CLI. For a system intent that needs elevated privileges it replaces the CLI process with `sudo`, started so that it always asks for the password, running the admin binary, with the command line passed on unchanged, the caller's options included, or the installer, with its mode; from then on that binary talks to the human. For the update check it spawns `gofin-installer check` detached, without sudo, and does not wait. Never passes a secret: the admin binary collects secrets itself. |
 
 ### How an intent is served
 
-Every request has a command: `read`, `preview`, `execute`, `continue` or `observe`. For reads and execution intents the caller writes it first on the command line, before the intent's `action` and bounds. Discovery and system intents each have exactly one command, so it is implied and not written. The command travels with the intent in the request, and the responsible container decides what it means for that intent. `read`, `preview` and `observe` authorize and execute nothing and need no privilege; the privilege in an intent's definition is what `execute` and `continue` need.
+Every request has a command: `read`, `preview`, `execute`, `continue`, `observe` or `dismiss`. For reads and execution intents the caller writes it first on the command line, before the intent's `action` and bounds. Discovery and system intents each have exactly one command, so it is implied and not written. The command travels with the intent in the request, and the responsible container decides what it means for that intent. `read`, `preview`, `observe` and `dismiss` authorize and execute nothing and need no privilege; the privilege in an intent's definition is what `execute` and `continue` need.
 
 The intent's definition, in the intents library, says what the intent is: its bounds, the commands it accepts, the privilege it needs and the shape of its outcome. It does not say which container is responsible for it. That is the Orchestrator's routing table, since only the CLI has to get an intent somewhere. The table names a container for every intent in the catalog: the CLI does not build while an intent has none. The responsible container carries out the intent and alone knows which operations that takes. For discovery, help and the analytics setting the CLI is itself the responsible container.
 
@@ -74,8 +74,8 @@ The intent's definition, in the intents library, says what the intent is: its bo
 | Analytics setting (S6) | `read` to show it, `execute` to change it, both implied | None | CLI | Settings manager |
 | Reads (I2), listing submitted intents (I3) | `read`, written | — | Broker | Broker client |
 | System reads (S9) | `read`, implied | — | Broker | Broker client |
-| Execution intents (X1 to X5) | `preview`, `execute`, `continue` (X3) and `observe` (I3), written | Execution authorization | Broker | Broker client |
-| Connections, human-only venue configuration, enabling and disabling Yolo (S2 to S4) | `execute`, implied | System authorization | Admin | Launcher, `exec sudo` |
+| Execution intents (X1 to X5), including the venue configuration that needs only execution authorization (the rest of S3) | `preview`, `execute`, `continue` (X3), `observe` (I3) and `dismiss` (X4), written | Execution authorization | Broker | Broker client |
+| Connections, venue subaccounts, enabling and disabling Yolo (S2, subaccounts of S3, S4) | `execute`, implied | System authorization | Admin | Launcher, `exec sudo` |
 | Update, repair, uninstall (S5) | `execute`, implied | System authorization | Installer | Launcher, `exec sudo` |
 
 ### Libraries
@@ -149,7 +149,7 @@ sequenceDiagram
 
 ### Execution intent
 
-`preview`, `execute`, `continue` or `observe` with an intent the broker is responsible for. The path through the CLI is the same as for an information intent; what differs is the intent's identity and what the broker does.
+`preview`, `execute`, `continue`, `observe` or `dismiss` with an intent the broker is responsible for. The path through the CLI is the same as for an information intent; what differs is the intent's identity and what the broker does.
 
 ```mermaid
 sequenceDiagram
@@ -159,13 +159,13 @@ sequenceDiagram
   participant broker as Broker service
   participant cli_renderer as Renderer
 
-  caller->>cli_orchestrator: `preview` or `execute`, an action and its bounds<br/>or `continue` or `observe`, an action and an identity
+  caller->>cli_orchestrator: `preview` or `execute`, an action and its bounds<br/>or `continue`, `observe` or `dismiss`, an action and an identity
   cli_orchestrator->>cli_orchestrator: read the caller's options and the command, build the request (intents library)
   cli_orchestrator->>cli_orchestrator: route the request, the broker is responsible
   cli_orchestrator->>cli_renderer: start the activity indicator (human output on a terminal only)
   cli_orchestrator->>cli_broker_client: the request, with the intent's identity
   cli_broker_client->>broker: connect to the user socket, send the request (intents library)
-  Note over cli_broker_client,cli_renderer: `preview` runs every check before authorization and stops<br/>`execute` goes on to authorization and execution<br/>`continue` goes on with an intent submitted earlier<br/>`observe` reports the current outcome of one
+  Note over cli_broker_client,cli_renderer: `preview` runs every check before authorization and stops<br/>`execute` goes on to authorization and execution<br/>`continue` goes on with an intent submitted earlier<br/>`observe` reports the current outcome of one<br/>`dismiss` stops listing an open one that is not in progress
   broker-->>cli_broker_client: response with the identity and the outcome, or an error
   cli_broker_client-->>cli_orchestrator: response
   cli_orchestrator->>cli_renderer: response
@@ -174,11 +174,11 @@ sequenceDiagram
 ```
 
 1. The intent's identity is fixed before the request is sent: the one the caller chose, or a new one from the intents library. Every response and every error carries it, so the caller can observe the intent later, also when no response arrived.
-2. `continue` and `observe` take the action and the identity of an intent submitted earlier, and no bounds. `observe` authorizes and executes nothing; the response carries that intent's current outcome. `continue` lets the broker decide between observing the intent and trying again.
+2. `continue`, `observe` and `dismiss` take the action and the identity of an intent submitted earlier, and no bounds. `observe` authorizes and executes nothing; the response carries that intent's current outcome. `dismiss` changes only whether the intent is listed, never a fact about it. `continue` lets the broker decide between observing the intent and trying again.
 3. `execute` always starts a new intent and always carries its bounds. The broker refuses an `execute` whose identity is already in use, so an identity the caller chose is never mistaken for a continuation.
 4. The CLI sends one request and waits for one response. While it waits it shows only that work is running; it does not know which stage the broker has reached. The connection stays open until the response, so progress messages can later be added as further lines before it.
 5. The authorization prompt comes from the broker through the approval helper, not from the CLI. The CLI is simply still waiting while the human decides.
-6. When the broker cannot be reached, refuses to work or stops answering, the Broker client returns an error with the identity. The CLI never sends the request again by itself. A `preview` or an `observe` executes nothing, so the caller can simply run it again. After an `execute` or a `continue`, the caller runs `continue` with the same action and identity.
+6. When the broker cannot be reached, refuses to work or stops answering, the Broker client returns an error with the identity. The CLI never sends the request again by itself. A `preview`, an `observe` or a `dismiss` executes nothing, so the caller can simply run it again. After an `execute` or a `continue`, the caller runs `continue` with the same action and identity. If the broker answers that it knows no intent with that identity, the `execute` never arrived, and the caller can run it again with the same identity.
 
 ### System intent that needs elevated privileges
 

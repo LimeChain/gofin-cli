@@ -63,7 +63,7 @@ flowchart LR
 | `in_downloader` | Component | Downloader | Downloads the archive for this platform into a new root-only directory and checks it against the verified manifest with the release verifier library. Used by `update` and `repair`; a bootstrap install arrives with its archive already downloaded and checked. |
 | `in_stager` | Component | Stager | Owns the installed layout and permissions: unpacks an archive straight into a new version directory (allowed entries only, fixed permissions), switches the active-version link to it (or back), puts the CLI on the human's `PATH`, and removes version directories. The active-version link is the only record of the active version: the Stager reads it from `release.json` in the directory the link points to. |
 | `in_service_manager` | Component | Service manager | Registers, starts, stops and removes the broker service with the OS service manager (launchd), and runs the readiness check after a start. |
-| `in_migrator` | Component | State migrator | Initializes, migrates (forward only) and removes protected state through the protected store library. |
+| `in_migrator` | Component | State migrator | Initializes, migrates (forward only) and removes protected state through the protected store library. Before a purge, reads which wallets' keys the store holds, for the confirmation. |
 | `in_user_writer` | Component | User file writer | Writes the update notice (from `check`), the companion skill and shell completions through the user-level state library, leaving files owned by and accessible to the human, and removes them on uninstall. |
 
 ### Libraries
@@ -105,7 +105,7 @@ The installer's trust anchor for the [release verifier library](04-release-verif
 | IN10 | `in_service_manager` | `os` | launchd registration and control |
 | IN11 | `in_orchestrator` | `in_stager` | Read the active version; unpack an archive into a new version directory; switch, switch back or remove version directories |
 | IN12 | `in_orchestrator` | `in_migrator` | Initialize, migrate or remove protected state |
-| IN13 | `in_migrator` | `store` | Schema changes, migrations and the release trust record, through the protected store library |
+| IN13 | `in_migrator` | `store` | Schema changes, migrations and the release trust record; before a purge, the wallet connections. Through the protected store library |
 | IN14 | `in_orchestrator` | `in_user_writer` | Update notice, companion skill, shell completions |
 | IN15 | `in_user_writer` | `user_state` | Files written as root, left owned by the human |
 | IN16 | `in_service_manager` | `broker` | Readiness check: connect to the broker's socket (which makes launchd start it) and ask for its version; ready when the new version answers within a timeout |
@@ -157,7 +157,7 @@ The installer's trust anchor for the [release verifier library](04-release-verif
 | A release is verified once, by code that is already trusted before anything from the release runs: the installed installer for `update` and `repair`, the pinned hash in the bootstrap installer for a first install. `install` does not re-verify the release it is part of, since code checking itself proves nothing. The release-key certificate is included in the archive, so `install` can record its key serial. |
 | An interrupted install is finished by running it again (`gofin repair` or the bootstrap installer): its migration step runs whatever migrations are still pending, each in its own transaction. Containers that find un-migrated state refuse to work and point to `gofin repair`. |
 | Analytics is on by default. A fresh install ends with an informational message saying what is reported and how to turn it off; it asks nothing. |
-| `uninstall` removes the service, runtime files and user-level files but keeps the protected store, which holds secrets and financial history; `uninstall --purge` also removes the store. Either way there is one exact confirmation, which names what is removed and, when purging, what will be lost. |
+| `uninstall` removes the service, runtime files and user-level files but keeps the protected store, which holds secrets and financial history; `uninstall --purge` also removes the store. Either way there is one exact confirmation, which names what is removed and, when purging, what will be lost: among it the addresses of the wallets whose keys exist only in GoFin, whose funds can then no longer be moved. |
 
 ## Flows
 
@@ -298,7 +298,11 @@ sequenceDiagram
   participant in_user_writer as User file writer
 
   cli->>in_orchestrator: exec sudo `uninstall` (optionally `--purge`)
-  in_orchestrator->>human: what is removed and what is kept (terminal confirmer library)
+  opt purge
+    in_orchestrator->>in_migrator: which wallets' keys does the store hold?
+    in_migrator->>store: read the wallet connections (protected store library)
+  end
+  in_orchestrator->>human: what is removed and what is kept or lost (terminal confirmer library)
   human-->>in_orchestrator: one exact confirmation
   in_orchestrator->>in_service_manager: stop and remove the service
   in_orchestrator->>store: take the maintenance lock (protected store library)
@@ -312,3 +316,4 @@ sequenceDiagram
 
 1. The uninstall analytics report is sent before user-level settings are removed.
 2. Without `--purge`, a later install finds the kept store and migrates it forward.
+3. The confirmation of a purge names the address of every wallet whose key the store holds. A store that cannot be read is purged all the same, and the confirmation then says that its wallets could not be listed.

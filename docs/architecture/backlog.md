@@ -5,8 +5,7 @@ The architecture is built as an MVP foundation whose fundamental building blocks
 | # | Item | Notes |
 | --- | --- | --- |
 | B1 | Streaming | Progress streaming for long-running work. |
-| B2 | Plans | Ordered lists of intents approved once and executed step by step (see the paused [intent model](../specs/intent-model.md)). |
-| B3 | Multi-operation intents (currently called "compound actions"; name to be agreed) | One intent serviced by several operations, e.g. a bridge (allowance, burn, mint) or approve-and-swap. |
+| B2 | Plans | Ordered lists of intents approved once and executed step by step (see the paused [intent model](../drafts/intent-model.md)). |
 | B4 | Other execution authentication providers | Design for providers beyond macOS Touch ID, e.g. remote approval from a phone. |
 | B5 | External secrets storage providers | Today GoFin stores secrets in its own root-only files. Design for external providers, e.g. macOS Keychain, other keystores or 1Password. |
 | B6 | Venue-agnostic actions | Actions such as `evm.quote` or a generic swap that are not tied to one venue. Bounds add selection criteria (e.g. cheapest first) and an optional allowed-venues bound that defaults to all venues; the outcome reports the chosen venue. Work as, near or with multi-operation intents. |

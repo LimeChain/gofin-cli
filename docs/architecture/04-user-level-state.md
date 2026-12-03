@@ -18,7 +18,7 @@ Nothing here is secret and nothing here is trusted: any process running as the h
 
 The companion skill and shell completions are the only files outside `~/.gofin/`: they must live where each agent and shell looks for them (for example `~/.claude/skills/gofin/`), so `installed-files.json` records every one of them.
 
-`~` stands for the human's home directory. In the human's own session that is the directory `HOME` names. The installer runs as root through sudo, where `HOME` may name root's home, so it asks the operating system for the home directory of the user who ran sudo; both ways give the same directory. Every file is owned by the human and readable only by them, also when the installer writes it as root.
+`~` stands for the human's home directory. In the human's own session that is the directory `HOME` names. The installer and the admin binary run as root through sudo, where `HOME` may name root's home, so they ask the operating system for the home directory of the user who ran sudo; both ways give the same directory. The broker runs as root without sudo, so it opens the directory of the user whose request it serves, and only reads the analytics settings. Every file is owned by the human and readable only by them, also when the installer writes it as root.
 
 ## Types
 
@@ -95,8 +95,8 @@ sequenceDiagram
 | Decision |
 | --- |
 | All of GoFin's own user-level files live in one directory, `~/.gofin/`. Only files that another program must find (agent skills, shell completions) live elsewhere, and each is recorded in `installed-files.json`. |
-| The directory is the `.gofin` directory in the human's home directory. The installer, running as root, finds that home from the user who ran sudo rather than from its own `HOME`, so it writes where the CLI reads. |
-| Each file is one plain type with public fields that loads and saves itself through the `UserStateFile` trait; `UserStateDir` offers only `load` and `save`. This mirrors the protected store, where `StoreRecord` types load and persist themselves behind `read` and `apply`. |
+| The directory is the `.gofin` directory in the human's home directory. The installer, running as root, finds that home from the user who ran sudo rather than from its own `HOME`, so it writes where the CLI reads. The broker finds it from the user whose request it serves. |
+| Each file is one plain type with public fields that loads and saves itself through the `UserStateFile` trait; `UserStateDir` offers only `load` and `save`. This mirrors the protected store, where types load and persist themselves behind `read` and `apply`. |
 | Files are replaced atomically and need no locks. A missing or unreadable file gives the type's defaults. |
 | User-level state is never trusted: it holds no secrets, and nothing that protects funds reads it. |
 | This document grows with the containers: each container's files and functions are added when its level 3 document is written. |
